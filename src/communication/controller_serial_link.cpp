@@ -517,31 +517,6 @@ auto validateReceivedNetworkClickPayload(const JsonDocument &receivedDoc, Valida
                                                      : DeserializeExitCode::OK_NETWORK_CLICK_CONFIRM;
 }
 
-/**
- * @brief Decide whether one decoded controller frame may refresh serial liveness.
- * @details Details and state frames are validated here without changing the
- *          command classification delivered to the runtime dispatcher. That
- *          preserves its existing malformed-frame recovery policy.
- */
-[[nodiscard]] auto isAcceptedControllerFrame(DeserializeExitCode code, const JsonDocument &receivedDoc, std::uint8_t totalActuators) -> bool
-{
-    switch (code)
-    {
-    case DeserializeExitCode::OK_DETAILS:
-    {
-        DeviceDetailsSnapshot details{};
-        return parseReceivedDetailsSnapshot(receivedDoc, details) == DeserializeExitCode::OK_DETAILS;
-    }
-    case DeserializeExitCode::OK_STATE:
-    {
-        ActuatorStateBitset state{};
-        return decodeReceivedPackedState(receivedDoc, totalActuators, state) == DeserializeExitCode::OK_STATE;
-    }
-    default:
-        return isLivenessEligibleFrameType(code);
-    }
-}
-
 }  // namespace
 
 #ifdef CONFIG_MSG_PACK_ARDUINO
@@ -1219,6 +1194,37 @@ void ControllerSerialLink::onMessage(MessageCallback callback)
 }
 
 /**
+ * @brief Validate a parsed frame before refreshing liveness; dispatch its original type even on a semantic error.
+ * @details The runtime uses the STATE validation result to choose its recovery request. A valid mask can be applied
+ *          immediately if the current bootstrap phase allows it.
+ */
+void ControllerSerialLink::dispatchReceivedMessage()
+{
+    const auto messageType = this->deserialize();
+    auto validationResult = messageType;
+    ReceivedState state{};
+    if (messageType == DeserializeExitCode::OK_STATE)
+    {
+        state.result = decodeReceivedPackedState(this->receivedDoc, this->virtualDevice.getTotalActuators(), state.mask);
+        validationResult = state.result;
+    }
+    else if (messageType == DeserializeExitCode::OK_DETAILS)
+    {
+        DeviceDetailsSnapshot details{};
+        validationResult = parseReceivedDetailsSnapshot(this->receivedDoc, details);
+    }
+
+    if (isLivenessEligibleFrameType(validationResult))
+    {
+        this->updateLastReceivedTime();
+    }
+    if (this->messageCallback.is_valid())
+    {
+        this->messageCallback(messageType, this->receivedDoc, state);
+    }
+}
+
+/**
  * @brief Reads the serial buffer, processes at most one complete message, and invokes
  *        the registered callback for it.
  * @details JSON transport uses newline-delimited text frames. MsgPack
@@ -1268,15 +1274,7 @@ void ControllerSerialLink::processSerialBuffer()
             return;
         }
 
-        const auto messageType = this->deserialize();
-        if (isAcceptedControllerFrame(messageType, this->receivedDoc, this->virtualDevice.getTotalActuators()))
-        {
-            this->updateLastReceivedTime();
-        }
-        if (this->messageCallback.is_valid())
-        {
-            this->messageCallback(messageType, this->receivedDoc);
-        }
+        this->dispatchReceivedMessage();
         return;
     }
     return;
@@ -1316,20 +1314,7 @@ void ControllerSerialLink::processSerialBuffer()
 
             if (deserializationError == DeserializationError::Ok)
             {
-                const auto messageType = this->deserialize();
-                if (isAcceptedControllerFrame(messageType, this->receivedDoc, this->virtualDevice.getTotalActuators()))
-                {
-                    this->updateLastReceivedTime();
-                }
-                if (this->messageCallback.is_valid())
-                {
-                    // The receivedDoc is populated. It uses zero-copy and points
-                    // directly into rxBuffer. The messageCallback is responsible for
-                    // either copying the data into a persistent storage (like
-                    // VirtualDevice) or re-serializing it for forwarding. The rxBuffer
-                    // will be reused for the next message, so its content is volatile
-                    this->messageCallback(messageType, this->receivedDoc);
-                }
+                this->dispatchReceivedMessage();
                 return;
             }
             else
@@ -1394,27 +1379,6 @@ auto ControllerSerialLink::deserialize() -> constants::DeserializeExitCode
     default:
         return DeserializeExitCode::OK_OTHER_PAYLOAD;
     }
-}
-
-/**
- * @brief Validates and stores received bitpacked state.
- * @details The state is sent as an array of bytes where each byte contains 8
- * actuator states. Byte 0, bit 0 = actuator 0; Byte 0, bit 7 = actuator 7; Byte
- * 1, bit 0 = actuator 8, etc.
- * @return constants::DeserializeExitCode the result of sanity checks.
- */
-auto ControllerSerialLink::storeStateFromReceived() const -> constants::DeserializeExitCode
-{
-    DP_CONTEXT();
-    ActuatorStateBitset decodedState{};
-    const auto result = decodeReceivedPackedState(this->receivedDoc, this->virtualDevice.getTotalActuators(), decodedState);
-    if (result != DeserializeExitCode::OK_STATE)
-    {
-        return result;
-    }
-
-    this->virtualDevice.applyAuthoritativeState(decodedState);
-    return DeserializeExitCode::OK_STATE;
 }
 
 /**

@@ -1,13 +1,20 @@
 #include <unity.h>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <utility>
+#include "bridge_runtime_sync.hpp"
 #include "communication/controller_serial_link.hpp"
+#include "constants/configs/ping.hpp"
 #include "utils/time_keeper.hpp"
 #include "virtual_device.hpp"
 
 namespace
 {
+namespace runtime = lsh::bridge::runtime;
+using runtime::BootstrapPhase;
+using Code = constants::DeserializeExitCode;
+
 class TestSerial : public HardwareSerial
 {
 public:
@@ -38,14 +45,48 @@ struct Fixture
     TestSerial uart;
     VirtualDevice device;
     ControllerSerialLink link{&uart, device};
-    Fixture()
+    runtime::RuntimeHotState runtimeState;
+    Code lastStateResult = Code::ERR;
+    unsigned receivedStates = 0;
+    bool connectedDuringCallback = false;
+
+    explicit Fixture(std::initializer_list<std::uint8_t> actuatorIds = {7, 42})
     {
         DeviceDetailsSnapshot topology;
-        topology.name.assign("panel");
-        topology.actuatorIds.push_back(7);
-        topology.actuatorIds.push_back(42);
+        topology.name.assign("base");
+        for (const auto id : actuatorIds)
+        {
+            topology.actuatorIds.push_back(id);
+        }
         device.setDetails(topology);
+        runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_STATE;
         timeKeeper::now = 123U;
+        link.onMessage(ControllerSerialLink::MessageCallback::create<Fixture, &Fixture::onMessage>(*this));
+    }
+
+    void onMessage(Code message, const JsonDocument &, const ControllerSerialLink::ReceivedState &decoded)
+    {
+        TEST_ASSERT_TRUE(message == Code::OK_STATE);
+        ++receivedStates;
+        connectedDuringCallback = link.isConnected();
+        lastStateResult = decoded.result;
+        runtime::handleControllerStateMessage(link, device, runtimeState, decoded);
+    }
+
+    void receiveState(const char *payload, Code expectedResult = Code::OK_STATE)
+    {
+        StaticJsonDocument<256> document;
+        TEST_ASSERT_FALSE(deserializeJson(document, payload));
+        HardwareSerial wire;
+        ControllerSerialLink sender{&wire, device};
+        TEST_ASSERT_TRUE(sender.sendJson(document));
+        uart.rxBytes.insert(uart.rxBytes.end(), wire.bytes.begin(), wire.bytes.end());
+
+        const auto previousCount = receivedStates;
+        link.processSerialBuffer();
+        TEST_ASSERT_EQUAL_UINT(previousCount + 1U, receivedStates);
+        TEST_ASSERT_TRUE(lastStateResult == expectedResult);
+        TEST_ASSERT_TRUE(uart.rxBytes.empty());
     }
     void settle()
     {
@@ -88,15 +129,89 @@ void testDelayedFeedbackAndIndependentLocalOutput()
     f.expect(R"({"p":13,"i":7,"s":1})");
     TEST_ASSERT_TRUE(f.link.stageSingleActuatorCommand(7, false));
     // A local pulse on 42 and the previous ON on 7 are reported before OFF is sent.
-    ActuatorStateBitset state;
-    state.set(0);
-    state.set(1);
-    f.device.applyAuthoritativeState(state);
-    f.link.reconcileDesiredActuatorStatesFromAuthoritative();
+    f.receiveState(R"({"p":2,"s":[3]})");
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(1));
     f.settle();
     f.expect(R"({"p":13,"i":7,"s":0})");
     f.settle();
     TEST_ASSERT_TRUE(f.uart.bytes.empty());
+}
+
+void testStateValidationLivenessAndRecovery()
+{
+    Fixture f({1, 2, 3, 4, 5, 6, 7, 8, 9});
+    TEST_ASSERT_FALSE(f.link.isConnected());
+    f.receiveState(R"({"p":2,"s":[5,1]})");
+    TEST_ASSERT_TRUE(f.connectedDuringCallback);
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(0));
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(2));
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(8));
+    TEST_ASSERT_TRUE(f.runtimeState.bootstrapPhase == BootstrapPhase::SYNCED);
+
+    // A valid first byte followed by invalid padding must never partially update the cached state.
+    timeKeeper::now += constants::ping::CONNECTION_TIMEOUT_CONTROLLINO_MS;
+    f.receiveState(R"({"p":2,"s":[0,2]})", Code::ERR_STATE_VALUE_IMPLAUSIBLE);
+    TEST_ASSERT_FALSE(f.connectedDuringCallback);
+    TEST_ASSERT_FALSE(f.device.isRuntimeSynchronized());
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(0));
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(8));
+    TEST_ASSERT_TRUE(f.runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_STATE);
+
+    f.receiveState(R"({"p":2,"s":[false,0]})", Code::ERR_STATE_VALUE_IMPLAUSIBLE);
+    f.receiveState(R"({"p":2})", Code::ERR_MISSING_KEY_STATE);
+    f.receiveState(R"({"p":2,"s":[0,1]})");
+    TEST_ASSERT_TRUE(f.connectedDuringCallback);
+    TEST_ASSERT_FALSE(f.device.getStateByIndex(0));
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(8));
+    TEST_ASSERT_TRUE(f.device.isRuntimeSynchronized());
+    TEST_ASSERT_TRUE(f.runtimeState.bootstrapPhase == BootstrapPhase::SYNCED);
+
+    // A length mismatch takes precedence over an invalid element: the topology must be fetched again.
+    f.receiveState(R"({"p":2,"s":[false]})", Code::ERR_ACTUATORS_MISMATCH);
+    TEST_ASSERT_TRUE(f.runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS);
+    TEST_ASSERT_FALSE(f.device.isRuntimeSynchronized());
+    f.receiveState(R"({"p":2,"s":[0,0]})");
+    TEST_ASSERT_TRUE(f.runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS);
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(8));
+}
+
+void testStateDuringTopologyMigrationOnlyRefreshesLink()
+{
+    Fixture f;
+    f.receiveState(R"({"p":2,"s":[1]})");
+    DeviceDetailsSnapshot pending;
+    DeviceDetailsSnapshot replacement;
+    replacement.name.assign("new");
+    replacement.actuatorIds.push_back(42);
+    runtime::stageTopologyMigration(f.link, f.device, f.runtimeState, pending, replacement);
+
+    timeKeeper::now += constants::ping::CONNECTION_TIMEOUT_CONTROLLINO_MS;
+    TEST_ASSERT_FALSE(f.link.isConnected());
+    f.receiveState(R"({"p":2,"s":[2]})");
+    TEST_ASSERT_TRUE(f.connectedDuringCallback);
+    f.receiveState(R"({"p":2,"s":[]})", Code::ERR_ACTUATORS_MISMATCH);
+    TEST_ASSERT_TRUE(f.runtimeState.bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT);
+    TEST_ASSERT_FALSE(f.device.isRuntimeSynchronized());
+    TEST_ASSERT_TRUE(f.device.getStateByIndex(0));
+    TEST_ASSERT_FALSE(f.device.getStateByIndex(1));
+    TEST_ASSERT_FALSE(f.runtimeState.isAuthoritativeStateDirty);
+    TEST_ASSERT_FALSE(f.runtimeState.canServeCachedStateRequests);
+}
+
+void testStateWithNoActuatorsAndUnchangedMirror()
+{
+    Fixture f({});
+    f.receiveState(R"({"p":2,"s":[]})");
+    TEST_ASSERT_TRUE(f.device.isRuntimeSynchronized());
+    TEST_ASSERT_TRUE(f.runtimeState.isAuthoritativeStateDirty);
+
+    f.device.clearFullStatePublishPending();
+    f.runtimeState.isAuthoritativeStateDirty = false;
+    f.runtimeState.mqttMirrorFreshThisSession = true;
+    f.receiveState(R"({"p":2,"s":[]})");
+    TEST_ASSERT_FALSE(f.runtimeState.isAuthoritativeStateDirty);
+    TEST_ASSERT_TRUE(f.runtimeState.canServeCachedStateRequests);
+    TEST_ASSERT_TRUE(f.runtimeState.mqttMirrorFreshThisSession);
 }
 void testMultipleIdsCoalesceAndRetryIndependently()
 {
@@ -204,6 +319,9 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(testDelayedFeedbackAndIndependentLocalOutput);
+    RUN_TEST(testStateValidationLivenessAndRecovery);
+    RUN_TEST(testStateDuringTopologyMigrationOnlyRefreshesLink);
+    RUN_TEST(testStateWithNoActuatorsAndUnchangedMirror);
     RUN_TEST(testMultipleIdsCoalesceAndRetryIndependently);
     RUN_TEST(testFullCommandFollowedBySingleWhileSending);
     RUN_TEST(testRequestReplacedDuringSingleSend);

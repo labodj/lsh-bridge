@@ -20,6 +20,9 @@
 
 #include "bridge_runtime_sync.hpp"
 
+#include "debug/debug.hpp"
+#include "utils/time_keeper.hpp"
+
 namespace lsh::bridge::runtime
 {
 
@@ -88,6 +91,54 @@ void enterWaitingForState(ControllerSerialLink &controllerSerialLink, VirtualDev
     virtualDevice.invalidateRuntimeModel();
     runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_STATE;
     scheduleBootstrapRequestNow(runtimeState);
+}
+
+void handleControllerStateMessage(ControllerSerialLink &controllerSerialLink,
+                                  VirtualDevice &virtualDevice,
+                                  RuntimeHotState &runtimeState,
+                                  const ControllerSerialLink::ReceivedState &state)
+{
+    using constants::DeserializeExitCode;
+
+    if (runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS ||
+        runtimeState.bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
+    {
+        return;
+    }
+
+    if (state.result == DeserializeExitCode::OK_STATE)
+    {
+        virtualDevice.applyAuthoritativeState(state.mask);
+        controllerSerialLink.reconcileDesiredActuatorStatesFromAuthoritative();
+        runtimeState.bootstrapPhase = BootstrapPhase::SYNCED;
+        if (virtualDevice.isFullStatePublishPending() || virtualDevice.hasDirtyActuators())
+        {
+            // Restart the settle window so a burst of controller updates shares one MQTT/Homie refresh.
+            runtimeState.isAuthoritativeStateDirty = true;
+            runtimeState.canServeCachedStateRequests = false;
+            runtimeState.mqttMirrorFreshThisSession = false;
+            runtimeState.lastAuthoritativeStateUpdateMs = timeKeeper::getTime();
+        }
+        else if (!runtimeState.isAuthoritativeStateDirty)
+        {
+            runtimeState.canServeCachedStateRequests = true;
+        }
+        return;
+    }
+
+    runtimeState.mqttMirrorFreshThisSession = false;
+    if (state.result == DeserializeExitCode::ERR_ACTUATORS_MISMATCH)
+    {
+        DPL("Dropping malformed controller STATE frame because its packed size does not match the cached topology. "
+            "The bridge will request fresh DEVICE_DETAILS before trusting runtime state again.");
+        enterWaitingForDetails(controllerSerialLink, virtualDevice, runtimeState);
+        return;
+    }
+
+    DPL("Dropping malformed controller STATE frame. The bridge will request a fresh authoritative STATE before "
+        "serving controller-backed traffic again. Exit code: ",
+        static_cast<std::uint8_t>(state.result));
+    enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
 }
 
 /**

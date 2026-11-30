@@ -48,8 +48,15 @@ class VirtualDevice;
 class ControllerSerialLink
 {
 public:
-    /** @brief Callback invoked after one payload has been decoded. */
-    using MessageCallback = etl::delegate<void(constants::DeserializeExitCode, const JsonDocument &)>;
+    /** @brief Validation of the current STATE frame. The mask is authoritative only on OK_STATE. */
+    struct ReceivedState
+    {
+        constants::DeserializeExitCode result = constants::DeserializeExitCode::ERR;
+        ActuatorStateMask mask{};
+    };
+
+    /** @brief Synchronous callback. Both references are valid only for the current frame. */
+    using MessageCallback = etl::delegate<void(constants::DeserializeExitCode, const JsonDocument &, const ReceivedState &)>;
 
     /**
      * @brief Describes one actuator batch dropped because the incoming intent never became stable enough to send safely.
@@ -134,6 +141,7 @@ private:
     }
 
     [[nodiscard]] auto deserialize() -> constants::DeserializeExitCode;
+    void dispatchReceivedMessage();
     [[nodiscard]] auto canPing() const -> bool;
 
     void updateLastSentTime();
@@ -173,8 +181,6 @@ public:
     void onMessage(MessageCallback callback);
 
     [[nodiscard]] auto parseDetailsFromReceived(DeviceDetailsSnapshot &outDetails) const -> constants::DeserializeExitCode;
-
-    [[nodiscard]] auto storeStateFromReceived() const -> constants::DeserializeExitCode;
 
     [[nodiscard]] auto sendJson(constants::payloads::StaticType payloadType) -> bool;
 

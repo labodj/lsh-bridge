@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <deque>
 #include <vector>
 
 // Native sink for exercising the production UART writer without Arduino hardware.
@@ -23,15 +24,22 @@ class HardwareSerial : public Print
 {
 public:
     std::vector<std::uint8_t> bytes;
+    std::deque<std::uint8_t> rxBytes;
     template <typename... Args> void begin(Args...)
     {}
     int available()
     {
-        return 0;
+        return static_cast<int>(rxBytes.size());
     }
     int read()
     {
-        return -1;
+        if (rxBytes.empty())
+        {
+            return -1;
+        }
+        const auto byte = rxBytes.front();
+        rxBytes.pop_front();
+        return byte;
     }
     std::size_t write(const char *data, std::size_t size)
     {

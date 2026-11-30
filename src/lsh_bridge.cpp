@@ -469,7 +469,6 @@ public:
     bool topologyChangedDiagnosticPending =
         false;  //!< True while `topology_changed` still needs one best-effort MQTT publish before reboot.
     bool bridgeBreadcrumbDiagnosticPending = false;  //!< True while the previous-boot loop breadcrumb still needs to be published.
-    bool mqttMirrorFreshThisSession = false;         //!< True after this MQTT session published a complete fresh retained mirror.
     std::uint32_t lastMqttResyncAttemptMs = 0U;      //!< Real-time timestamp of the last autonomous MQTT-side resync attempt.
     std::uint32_t topologyRebootPendingSinceMs =
         0U;  //!< Real-time timestamp of the successful topology save that started the reboot window.
@@ -649,7 +648,7 @@ public:
      */
     void enterWaitingForDetails()
     {
-        mqttMirrorFreshThisSession = false;
+        runtimeState.mqttMirrorFreshThisSession = false;
         runtime::enterWaitingForDetails(controllerSerialLink, virtualDevice, runtimeState);
     }
 
@@ -663,7 +662,7 @@ public:
      */
     void enterWaitingForState()
     {
-        mqttMirrorFreshThisSession = false;
+        runtimeState.mqttMirrorFreshThisSession = false;
         runtime::enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
     }
 
@@ -680,7 +679,7 @@ public:
      */
     void stageTopologyMigration(const DeviceDetailsSnapshot &details)
     {
-        mqttMirrorFreshThisSession = false;
+        runtimeState.mqttMirrorFreshThisSession = false;
         runtime::stageTopologyMigration(controllerSerialLink, virtualDevice, runtimeState, pendingTopologyDetails, details);
     }
 
@@ -778,7 +777,7 @@ public:
                 }
                 virtualDevice.clearDirtyActuators();
                 runtimeState.isAuthoritativeStateDirty = false;
-                mqttMirrorFreshThisSession = true;
+                runtimeState.mqttMirrorFreshThisSession = true;
             }
             return homiePublished;
         }
@@ -935,7 +934,7 @@ public:
     {
         mqttClient = nullptr;
         mqttResyncPending = false;
-        mqttMirrorFreshThisSession = false;
+        runtimeState.mqttMirrorFreshThisSession = false;
         lastMqttResyncAttemptMs = 0U;
         clearPendingRuntimeState();
         mqttCommandQueue.clear();
@@ -1044,16 +1043,6 @@ public:
         topologyDiagnosticAcceptedMs = 0U;
     }
 
-    void markAuthoritativeStateDirty()
-    {
-        // A fresh controller-backed state arrived. Delay publication slightly so
-        // quick successive state frames collapse into one MQTT/Homie refresh wave.
-        runtimeState.isAuthoritativeStateDirty = true;
-        runtimeState.canServeCachedStateRequests = false;
-        mqttMirrorFreshThisSession = false;
-        runtimeState.lastAuthoritativeStateUpdateMs = timeKeeper::getTime();
-    }
-
     /**
      * @brief Return whether a service-topic BOOT would only repeat the current MQTT mirror.
      * @details The flag resets on MQTT disconnect, controller desync and fresh
@@ -1063,7 +1052,7 @@ public:
      */
     [[nodiscard]] auto canSuppressServiceBootResync() const -> bool
     {
-        return mqttMirrorFreshThisSession && Homie.isConnected() && virtualDevice.isRuntimeSynchronized() &&
+        return runtimeState.mqttMirrorFreshThisSession && Homie.isConnected() && virtualDevice.isRuntimeSynchronized() &&
                !runtimeState.isAuthoritativeStateDirty;
     }
 
@@ -1211,7 +1200,7 @@ public:
         virtualDevice.clearDirtyActuators();
         runtimeState.isAuthoritativeStateDirty = false;
         runtimeState.canServeCachedStateRequests = true;
-        mqttMirrorFreshThisSession = true;
+        runtimeState.mqttMirrorFreshThisSession = true;
     }
 
     /**
@@ -1256,64 +1245,20 @@ public:
     }
 
     /**
-     * @brief Handle a freshly received controller `STATE` frame.
-     * @details State frames are authoritative only after topology is known. If
-     *          the bridge waits for details, it ignores the frame and keeps
-     *          asking for topology. A malformed state frame does not reboot the
-     *          bridge: topology mismatches fall back to `WAITING_FOR_DETAILS`,
-     *          while every other state-shape problem falls back to
-     *          `WAITING_FOR_STATE`.
-     */
-    void handleControllerStateMessage()
-    {
-        if (runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS ||
-            runtimeState.bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
-        {
-            return;
-        }
-
-        const auto stateResult = controllerSerialLink.storeStateFromReceived();
-        if (stateResult == DeserializeExitCode::OK_STATE)
-        {
-            controllerSerialLink.reconcileDesiredActuatorStatesFromAuthoritative();
-            runtimeState.bootstrapPhase = BootstrapPhase::SYNCED;
-            if (virtualDevice.isFullStatePublishPending() || virtualDevice.hasDirtyActuators())
-            {
-                markAuthoritativeStateDirty();
-            }
-            else if (!runtimeState.isAuthoritativeStateDirty)
-            {
-                runtimeState.canServeCachedStateRequests = true;
-            }
-            return;
-        }
-
-        if (stateResult == DeserializeExitCode::ERR_ACTUATORS_MISMATCH)
-        {
-            DPL("Dropping malformed controller STATE frame because its packed size does not match the cached topology. "
-                "The bridge will request fresh DEVICE_DETAILS before trusting runtime state again.");
-            enterWaitingForDetails();
-            return;
-        }
-
-        DPL("Dropping malformed controller STATE frame. The bridge will request a fresh authoritative STATE before "
-            "serving controller-backed traffic again. Exit code: ",
-            static_cast<std::uint8_t>(stateResult));
-        enterWaitingForState();
-    }
-
-    /**
      * @brief Dispatch one controller-decoded payload into the outer bridge runtime.
      * @details Serial decoding and high-level bridge policy are kept separate on
      *          purpose. The link classifies each decoded frame and independently
      *          decides whether it may refresh liveness; this switch applies the
      *          type-specific validation, recovery and forwarding policy.
      *
-     * @param code semantic result produced by the serial decoder.
+     * @param code command classification produced by the serial decoder.
      * @param messageDocument decoded payload document that remains owned by
      *        `ControllerSerialLink` for the duration of this callback.
+     * @param state validation result and mask for the current `ACTUATORS_STATE` command.
      */
-    void handleControllerSerialMessage(constants::DeserializeExitCode code, const JsonDocument &messageDocument)
+    void handleControllerSerialMessage(constants::DeserializeExitCode code,
+                                       const JsonDocument &messageDocument,
+                                       const ControllerSerialLink::ReceivedState &state)
     {
         const bool isControllerEvent = code == DeserializeExitCode::OK_NETWORK_CLICK_REQUEST ||
                                        code == DeserializeExitCode::OK_NETWORK_CLICK_CONFIRM ||
@@ -1331,7 +1276,7 @@ public:
             break;
 
         case DeserializeExitCode::OK_STATE:
-            handleControllerStateMessage();
+            runtime::handleControllerStateMessage(controllerSerialLink, virtualDevice, runtimeState, state);
             break;
 
         case DeserializeExitCode::OK_DETAILS:

@@ -50,6 +50,7 @@ struct RuntimeHotState
     bool hasPendingTopologySave = false;        //!< True while a changed topology still has to be persisted to NVS.
     bool isAuthoritativeStateDirty = false;     //!< True after fresh controller state arrived but is not yet mirrored to MQTT/Homie.
     bool canServeCachedStateRequests = false;   //!< True only after this MQTT session has already seen one fresh controller-backed state.
+    bool mqttMirrorFreshThisSession = false;    //!< True after this MQTT session published a complete fresh retained mirror.
     bool isControllerConnected = false;         //!< Last known controller connectivity bit, used to detect link transitions.
     std::uint32_t lastBootstrapRequestMs = 0U;  //!< Real-time timestamp of the last `ASK_DETAILS` or `ASK_STATE`.
     std::uint32_t lastTopologySaveAttemptMs = 0U;       //!< Real-time timestamp of the last deferred NVS save attempt.
@@ -75,6 +76,12 @@ void enterWaitingForDetails(ControllerSerialLink &controllerSerialLink, VirtualD
  * @brief Enter the phase that waits for one fresh authoritative `STATE` frame.
  */
 void enterWaitingForState(ControllerSerialLink &controllerSerialLink, VirtualDevice &virtualDevice, RuntimeHotState &runtimeState);
+
+/** @brief Apply the validated controller state when the active topology permits it, or schedule recovery. */
+void handleControllerStateMessage(ControllerSerialLink &controllerSerialLink,
+                                  VirtualDevice &virtualDevice,
+                                  RuntimeHotState &runtimeState,
+                                  const ControllerSerialLink::ReceivedState &state);
 
 /**
  * @brief Stage one validated topology update that must be persisted before reboot.
