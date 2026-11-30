@@ -21,6 +21,28 @@ import paho.mqtt.client as mqtt
 
 
 class DiagnosticsTest(unittest.TestCase):
+    def test_homie_v5_device_ids_with_leading_hyphens(self):
+        ids = ["-hall", "--hall", "hall-", "-", "--"]
+        self.assertEqual(diagnostics.parse_args(["--", *ids]).devices, ids)
+        for argv in (
+            ["--burst", "1", "--node", "1", "--protected-device=-hall", "--", "-hall"],
+            ["--burst", "1", "--node=-invalid", "--", "-hall"],
+            ["--", "-hall/relay"],
+            ["--", "-hall+"],
+        ):
+            with (
+                self.subTest(argv=argv),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                diagnostics.parse_args(argv)
+        self.assertEqual(
+            diagnostics.parse_args(
+                ["--protected-device=-hall", "--", "-hall"]
+            ).protected_device,
+            ["-hall"],
+        )
+
     def test_rejects_ambiguous_or_unsafe_arguments(self):
         cases = (
             ["#"],
@@ -150,7 +172,7 @@ class BrokerTest(unittest.TestCase):
         publisher.loop_start()
         self.addCleanup(publisher.loop_stop)
         self.addCleanup(publisher.disconnect)
-        prefix = "lsh-diagnostics-test/homie/panel"
+        prefix = "lsh-diagnostics-test/homie/-hall"
         for suffix, payload in {
             "$state": "ready",
             "$stats/uptime": "100",
@@ -163,7 +185,9 @@ class BrokerTest(unittest.TestCase):
             info = publisher.publish(prefix + "/" + suffix, payload, qos=1, retain=True)
             info.wait_for_publish(timeout=2)
             self.assertTrue(info.is_published())
-        args = diagnostics.parse_args(["panel", "--duration", "0.05", "--timeout", "2"])
+        args = diagnostics.parse_args(
+            ["--duration", "0.05", "--timeout", "2", "--", "-hall"]
+        )
         broker = {"host": "127.0.0.1", "port": self.port}
         with diagnostics.Monitor(args, broker, "lsh-diagnostics-test/homie") as monitor:
             monitor.wait(
@@ -181,7 +205,7 @@ class BrokerTest(unittest.TestCase):
             monitor.wait(lambda: bool(monitor.issues), "restart detection")
             self.assertIn("restart suspected", monitor.issues[-1])
         args = diagnostics.parse_args(
-            ["panel", "--burst", "3", "--node", "1", "--timeout", "2"]
+            ["--burst", "3", "--node", "1", "--timeout", "2", "--", "-hall"]
         )
         with diagnostics.Monitor(args, broker, "lsh-diagnostics-test/homie") as monitor:
             with patch.object(

@@ -34,11 +34,19 @@ STATS = (
 
 
 def identifier(value: str) -> str:
-    if len(value) > 128 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", value):
+    if len(value) > 128 or not re.fullmatch(r"[a-z0-9-]+", value):
         raise argparse.ArgumentTypeError(
             "use a Homie id of at most 128 characters, without slashes or MQTT wildcards"
         )
     return value
+
+
+def actuator_node(value: str) -> str:
+    if value.startswith("-"):
+        raise argparse.ArgumentTypeError(
+            "an actuator node must start with a letter or digit"
+        )
+    return identifier(value)
 
 
 def seconds(value: str) -> float:
@@ -77,7 +85,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="opt in to 1-1000 invalid writes to one explicit --node",
     )
     parser.add_argument(
-        "--node", type=identifier, help="single actuator node for --burst"
+        "--node", type=actuator_node, help="single actuator node for --burst"
     )
     parser.add_argument(
         "--protected-device",

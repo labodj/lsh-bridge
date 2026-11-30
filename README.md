@@ -93,7 +93,7 @@ Install from the PlatformIO Registry:
 lib_deps =
     ESP32Async/AsyncTCP@^3.5.0
     labodj/homie-v5@4.1.4
-    labodj/lsh-bridge@^1.9.3
+    labodj/lsh-bridge@^1.9.4
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
@@ -295,6 +295,9 @@ No device or broker is selected implicitly. Passwords come from the generated OT
 configuration or `--password-env VARIABLE`, not command-line literals. For a broker
 requiring authentication, supply `--username USER` as well. The tool never prints
 credentials. TLS settings in the OTA config are supported, but insecure TLS is rejected.
+
+For a device ID starting with a hyphen, put the options first and use `--` before the
+ID, for example `uv run tools/mqtt_diagnostics.py --broker-host localhost -- -hall`.
 
 The default observation is passive and lasts 30 seconds. Retained and live samples are
 labelled separately; a retained `ready` is not proof that a device is currently
