@@ -24,6 +24,10 @@ def previous_manifest(revision):
 def mismatches(workspace, consumer, manifest):
     vendor = workspace / consumer / "vendor/lsh-protocol"
     files = [(vendor / item["path"], item) for item in manifest["inputs"].values()]
+    files.extend((vendor / item["path"], item) for item in manifest["generatedArtifacts"])
+    # The vendored manifest is also shipped to package users; it cannot hash itself.
+    manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    files.append((vendor / MANIFEST, {"sha256": hashlib.sha256(manifest_bytes).hexdigest()}))
     files.extend((workspace / item["path"], item) for item in manifest["consumerArtifacts"]
                  if item["consumer"] == consumer)
     return [str(path) for path, item in files
