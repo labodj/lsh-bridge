@@ -71,7 +71,7 @@ public:
     };
 
     /**
-     * @brief Compact desired-state shadow for the next outbound `SET_STATE` batch.
+     * @brief Compact storage for the pending actuator targets.
      * @details Bit positions follow the same dense runtime order used by the
      *          controller protocol and by `VirtualDevice::actuatorsState`.
      */
@@ -88,14 +88,14 @@ private:
     // This block stores "what the bridge would like the controller state to become".
     // It is intentionally separate from VirtualDevice, which stores only the last
     // controller-confirmed authoritative state.
-    DesiredActuatorStateBitset desiredActuatorStates{};  //!< Desired-state shadow used only to build the next outbound `SET_STATE` batch.
-    ActuatorStateMask
-        desiredDirtyActuators{};  //!< Outbound per-actuator mask for remote intent not yet confirmed by an authoritative controller state frame.
-    std::uint16_t pendingActuatorMutationCount = 0U;   //!< Number of accepted non-duplicate changes merged into the current batch.
-    std::uint16_t actuatorCommandBatchRevision = 0U;   //!< Monotonic guard used to avoid committing stale snapshots after serial TX.
+    DesiredActuatorStateBitset desiredActuatorStates{};  //!< Explicit target values indexed by the compact topology.
+    ActuatorStateMask desiredDirtyActuators{};           //!< Per-ID targets awaiting serial transmission.
+    std::uint16_t pendingActuatorMutationCount = 0U;     //!< Number of accepted non-duplicate changes merged into the current batch.
+    std::uint16_t actuatorCommandBatchRevision = 0U;     //!< Monotonic guard used to avoid committing stale snapshots after serial TX.
     SemaphoreHandle_t actuatorCommandMutex = nullptr;  //!< Blocking mutex that protects the desired-state shadow across short serial sends.
     bool hasSeenControllerTraffic = false;     //!< True after the bridge has decoded at least one valid controller frame in this boot.
-    bool actuatorCommandBatchPending = false;  //!< True while a coalesced outbound `SET_STATE` is still waiting for its quiet window.
+    bool actuatorCommandBatchPending = false;  //!< True while a full or per-ID command is waiting for transmission.
+    bool fullActuatorStatePending = false;     //!< True only for an explicit packed SET_STATE request.
     bool hasPendingActuatorStormDiagnostic =
         false;                        //!< True while a dropped unstable batch is waiting to be reported to the outer bridge runtime.
     MessageCallback messageCallback;  //!< Registered callback invoked for each decoded payload.
@@ -107,8 +107,6 @@ private:
 
     // Cold transport scratch space below this point.
     StaticJsonDocument<constants::controllerSerial::JSON_RECEIVED_MAX_SIZE> receivedDoc;  //!< Last received JSON document.
-    StaticJsonDocument<constants::controllerSerial::MQTT_RECEIVED_DOC_MAX_SIZE>
-        serializationDoc;  //!< Reusable doc for bridge-generated commands and coalesced `SET_STATE` batches.
 #ifdef CONFIG_MSG_PACK_ARDUINO
     char
         rxBuffer[constants::controllerSerial::SERIAL_RX_BUFFER_SIZE];  //!< Temporary buffer used for one complete deframed MsgPack payload.
@@ -145,6 +143,7 @@ private:
 #endif
     void realignDesiredStateShadowWithAuthoritativeLocked();
     void clearPendingActuatorBatchLocked();
+    void stageFullActuatorState(const DesiredActuatorStateBitset &desiredSnapshot);
     void refreshPendingActuatorBatchStateLocked(bool restartSettleWindow = false, bool markNewMutation = false);
     void bumpActuatorCommandBatchRevisionLocked() noexcept;
     [[nodiscard]] auto sendSetStateCommand(const DesiredActuatorStateBitset &desiredSnapshot, std::uint8_t totalActuators) -> bool;

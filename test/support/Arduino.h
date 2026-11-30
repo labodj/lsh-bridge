@@ -13,10 +13,30 @@ public:
     virtual ~Print() = default;
 };
 
+#define SERIAL_8N1 1
+inline unsigned long millis()
+{
+    return 0;
+}
+
 class HardwareSerial : public Print
 {
 public:
     std::vector<std::uint8_t> bytes;
+    template <typename... Args> void begin(Args...)
+    {}
+    int available()
+    {
+        return 0;
+    }
+    int read()
+    {
+        return -1;
+    }
+    std::size_t write(const char *data, std::size_t size)
+    {
+        return write(reinterpret_cast<const std::uint8_t *>(data), size);
+    }
     std::size_t write(std::uint8_t byte) override
     {
         bytes.push_back(byte);
@@ -28,3 +48,5 @@ public:
         return size;
     }
 };
+
+inline HardwareSerial Serial;

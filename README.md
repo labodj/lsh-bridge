@@ -41,7 +41,8 @@ the LSH repos.
 - it reads and writes the controller serial protocol
 - it rebuilds the MQTT and Homie model from controller `DEVICE_DETAILS`
 - it publishes controller state, events and bridge diagnostics
-- it coalesces actuator command bursts before sending `SET_STATE` to the controller
+- it coalesces actuator command bursts and preserves the scope of each write on the
+  controller
 - it keeps a validated controller topology cache in ESP32 NVS
 - it asks the controller to resync after boot, MQTT recovery or topology changes
 
@@ -91,8 +92,8 @@ Install from the PlatformIO Registry:
 ```ini
 lib_deps =
     ESP32Async/AsyncTCP@^3.5.0
-    labodj/homie-v5@4.1.3
-    labodj/lsh-bridge@^1.9.2
+    labodj/homie-v5@4.1.4
+    labodj/lsh-bridge@^1.9.3
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
@@ -135,6 +136,20 @@ to document those choices.
 
 The full example lives in
 [examples/basic-homie-bridge](https://github.com/labodj/lsh-bridge/tree/main/examples/basic-homie-bridge).
+
+### First Wi-Fi and MQTT configuration
+
+After flashing the bridge for the first time, join its `LaboSmartHome-<hardware ID>`
+Wi-Fi network. Open `http://192.168.123.1` and enter the Wi-Fi and MQTT settings. For
+the public starter, set **Device ID** to `panel`, the controller's configured public
+name. With the default base topic, the bridge publishes `ready` to
+`homie/5/panel/$state` when Homie startup completes.
+
+The
+[Homie setup portal guide](https://github.com/labodj/homie-esp8266/blob/main/docs/advanced-usage/ui-bundle.md)
+explains the fields. Follow the
+[first controller connection checks](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge)
+to verify that the UART link is synchronized and read the first relay state.
 
 ## Hardware Integration
 
@@ -244,7 +259,7 @@ Validated baseline:
 - ESP32
 - Arduino framework
 - `pioarduino/platform-espressif32`
-- Homie convention v5 through `labodj/homie-v5` 4.1.3 and its maintained
+- Homie convention v5 through `labodj/homie-v5` 4.1.4 and its maintained
   `bertmelis/espMqttClient` backend
 
 Recommended PlatformIO platform:

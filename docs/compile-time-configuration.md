@@ -93,7 +93,7 @@ Topic buffer sizes are derived from these strings plus `CONFIG_MAX_NAME_LENGTH`.
 | ------------------------------- | ----------------- | ------------------------------------------------------------- |
 | `HOMIE_CONVENTION_VERSION`      | required `5`      | Homie convention compiled by the `labodj/homie-v5` dependency |
 | `CONFIG_HOMIE_FIRMWARE_NAME`    | `"lsh-homie"`     | Firmware name exposed through Homie                           |
-| `CONFIG_HOMIE_FIRMWARE_VERSION` | `"1.9.2"`         | Firmware version exposed through Homie                        |
+| `CONFIG_HOMIE_FIRMWARE_VERSION` | `"1.9.3"`         | Firmware version exposed through Homie                        |
 | `CONFIG_HOMIE_BRAND`            | `"LaboSmartHome"` | Homie brand string exposed by the bridge                      |
 
 `HOMIE_CONVENTION_VERSION=5` must be passed by the embedding PlatformIO environment. The
@@ -101,7 +101,7 @@ Homie dependency compiles its own translation units, so it must see the same con
 selector as `lsh-bridge`. The bridge rejects missing or legacy values at compile time.
 Use the Homie dependency declared by `lsh-bridge`; older manual pins may miss the v5
 description and property-retention behavior expected by the bridge. The current source
-pins `labodj/homie-v5` to `4.1.3` in
+pins `labodj/homie-v5` to `4.1.4` in
 [`library.json`](https://github.com/labodj/lsh-bridge/blob/main/library.json).
 
 The embedding firmware should list `ESP32Async/AsyncTCP@^3.5.0` directly in `lib_deps`.
@@ -132,7 +132,7 @@ immediately look like a disconnected controller.
 | `CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS`    | `40U`                                  | Quiet window before received authoritative state is mirrored to MQTT and Homie |
 | `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY`         | `8U`                                   | Complete MQTT frames buffered while the serial side is busy                    |
 | `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP`          | `8U`                                   | Queued MQTT commands drained in one loop iteration while the UART is idle      |
-| `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS` | `50U`                                  | Quiet window used to coalesce actuator writes into one `SET_STATE`             |
+| `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS` | `50U`                                  | Quiet window used to coalesce actuator writes before transmission              |
 | `CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS`     | `1000U`                                | Maximum lifetime of one unstable pending actuator batch                        |
 | `CONFIG_ACTUATOR_COMMAND_MAX_MUTATION_COUNT` | `32U`                                  | Maximum accepted mutations merged into one pending actuator batch              |
 | `CONFIG_LSH_BRIDGE_DISABLE_RESET_TRIGGER`    | `0`                                    | Default for `BridgeOptions::disableResetTrigger`                               |
@@ -157,10 +157,10 @@ leave this unset. If an unusual capacity profile makes the hidden implementation
 than the default storage, compilation fails with a clear `static_assert` and the
 embedding project can raise this value.
 
-The default reservation remains 3072 bytes. Removing the bridge-owned Homie ID buffer
-reduces the space used inside that reservation; it does not automatically reduce the
-reserved static RAM. Homie's metadata copies use heap storage when nodes are
-constructed.
+The default reservation is 3072 bytes. In the public ESP32 release example, the
+implementation occupies 2328 bytes in 1.9.3, down from 2496 bytes in 1.9.2. The
+remaining space accommodates different capacity profiles. Homie's metadata copies use
+heap storage when nodes are constructed.
 
 The MQTT side also keeps two size classes:
 
@@ -274,7 +274,7 @@ build_flags =
     ; -D CONFIG_MQTT_QOS_BRIDGE=1U
     -D HOMIE_CONVENTION_VERSION=5
     -D CONFIG_HOMIE_FIRMWARE_NAME=\"lsh-homie\"
-    -D CONFIG_HOMIE_FIRMWARE_VERSION=\"1.9.2\"
+    -D CONFIG_HOMIE_FIRMWARE_VERSION=\"1.9.3\"
     -D CONFIG_HOMIE_BRAND=\"LaboSmartHome\"
     -D CONFIG_PING_INTERVAL_CONTROLLINO_MS=10000U
     -D CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS=10200U

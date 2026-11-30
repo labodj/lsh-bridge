@@ -815,13 +815,14 @@ void ControllerSerialLink::realignDesiredStateShadowWithAuthoritativeLocked()
 void ControllerSerialLink::clearPendingActuatorBatchLocked()
 {
     this->realignDesiredStateShadowWithAuthoritativeLocked();
+    this->fullActuatorStatePending = false;
     this->desiredDirtyActuators.reset();
     this->refreshPendingActuatorBatchStateLocked();
     this->bumpActuatorCommandBatchRevisionLocked();
 }
 
 /**
- * @brief Recompute the pending SET_STATE batch invariants from the dirty mask.
+ * @brief Update the settle window and storm counters for the pending actuator commands.
  *
  * @param restartSettleWindow if true, restart the quiet window from the
  *        current real time.
@@ -831,7 +832,7 @@ void ControllerSerialLink::clearPendingActuatorBatchLocked()
 void ControllerSerialLink::refreshPendingActuatorBatchStateLocked(bool restartSettleWindow, bool markNewMutation)
 {
     const bool wasBatchPending = this->actuatorCommandBatchPending;
-    this->actuatorCommandBatchPending = this->desiredDirtyActuators.any();
+    this->actuatorCommandBatchPending = this->fullActuatorStatePending || this->desiredDirtyActuators.any();
     if (!this->actuatorCommandBatchPending)
     {
         this->firstDesiredActuatorUpdate_ms = 0U;
@@ -855,15 +856,10 @@ void ControllerSerialLink::refreshPendingActuatorBatchStateLocked(bool restartSe
     {
         ++this->pendingActuatorMutationCount;
     }
-
-    if (markNewMutation)
-    {
-        this->bumpActuatorCommandBatchRevisionLocked();
-    }
 }
 
 /**
- * @brief Advance the desired-state revision used to validate unlocked serial sends.
+ * @brief Invalidate serial completions after clearing or replacing the whole batch.
  */
 void ControllerSerialLink::bumpActuatorCommandBatchRevisionLocked() noexcept
 {
@@ -892,13 +888,11 @@ auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool s
         return false;
     }
 
-    const bool authoritativeState = this->virtualDevice.getStateByIndexUnchecked(actuatorIndex);
-
     this->lockActuatorCommandState();
     // If this exact actuator already has the same target value staged in the
     // currently pending batch, treat the repeat as a no-op so it doesn't keep
     // stretching the settle window for everyone else.
-    if (this->actuatorCommandBatchPending && this->desiredDirtyActuators.test(actuatorIndex) &&
+    if ((this->fullActuatorStatePending || this->desiredDirtyActuators.test(actuatorIndex)) &&
         this->desiredActuatorStates.test(actuatorIndex) == state)
     {
         DPL("Ignoring duplicate pending actuator command for ID ", actuatorId);
@@ -907,17 +901,8 @@ auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool s
     }
 
     this->desiredActuatorStates.set(actuatorIndex, state);
-    if (state == authoritativeState)
-    {
-        // If the requested state already matches reality, there is nothing left to
-        // send for this actuator in the pending batch.
-        this->desiredDirtyActuators.reset(actuatorIndex);
-    }
-    else
-    {
-        this->desiredDirtyActuators.set(actuatorIndex);
-    }
-
+    // An older controller snapshot cannot acknowledge a command that has not left the bridge.
+    this->desiredDirtyActuators.set(actuatorIndex);
     this->refreshPendingActuatorBatchStateLocked(true, true);
     this->unlockActuatorCommandState();
     return true;
@@ -925,11 +910,6 @@ auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool s
 
 /**
  * @brief Stage a full packed SET_STATE request inside the desired-state shadow.
- * @details The bridge unpacks the bytes into a temporary snapshot, compares it
- *          with both the currently pending snapshot and the authoritative
- *          controller state, then keeps only the actuators that need to
- *          be sent in the next coalesced outbound batch.
- *
  * @param packedBytes packed actuator-state bytes.
  * @return true if the payload is valid and has been staged.
  * @return false if the payload shape or contents are invalid.
@@ -954,25 +934,7 @@ auto ControllerSerialLink::stageDesiredPackedState(const JsonArrayConst &packedB
         return false;
     }
 
-    this->lockActuatorCommandState();
-    const bool snapshotAlreadyPending = this->actuatorCommandBatchPending && this->desiredActuatorStates == desiredSnapshot;
-
-    // Repeating the exact same full-state snapshot while it is already pending
-    // should not restart the settle window.
-    if (snapshotAlreadyPending)
-    {
-        DPL("Ignoring duplicate pending SET_STATE snapshot.");
-        this->unlockActuatorCommandState();
-        return true;
-    }
-
-    // Keep the full desired snapshot, then derive the dirty mask as
-    // "desired differs from controller-confirmed reality".
-    this->desiredActuatorStates = desiredSnapshot;
-    this->desiredDirtyActuators = desiredSnapshot ^ this->virtualDevice.getStateBits();
-    this->refreshPendingActuatorBatchStateLocked(true, true);
-    this->unlockActuatorCommandState();
-
+    this->stageFullActuatorState(desiredSnapshot);
     return true;
 }
 
@@ -999,129 +961,113 @@ auto ControllerSerialLink::stageDesiredPackedStateBytes(const std::uint8_t *pack
         return false;
     }
 
-    this->lockActuatorCommandState();
-    const bool snapshotAlreadyPending = this->actuatorCommandBatchPending && this->desiredActuatorStates == desiredSnapshot;
-    if (snapshotAlreadyPending)
-    {
-        DPL("Ignoring duplicate pending SET_STATE snapshot.");
-        this->unlockActuatorCommandState();
-        return true;
-    }
-
-    this->desiredActuatorStates = desiredSnapshot;
-    this->desiredDirtyActuators = desiredSnapshot ^ this->virtualDevice.getStateBits();
-    this->refreshPendingActuatorBatchStateLocked(true, true);
-    this->unlockActuatorCommandState();
-
+    this->stageFullActuatorState(desiredSnapshot);
     return true;
 }
 
+void ControllerSerialLink::stageFullActuatorState(const DesiredActuatorStateBitset &desiredSnapshot)
+{
+    this->lockActuatorCommandState();
+    if (!this->fullActuatorStatePending || this->desiredActuatorStates != desiredSnapshot)
+    {
+        // An explicit full write supersedes all earlier per-ID intents.
+        this->fullActuatorStatePending = true;
+        this->desiredActuatorStates = desiredSnapshot;
+        this->desiredDirtyActuators.reset();
+        this->bumpActuatorCommandBatchRevisionLocked();
+        this->refreshPendingActuatorBatchStateLocked(true, true);
+    }
+    this->unlockActuatorCommandState();
+}
+
 /**
- * @brief Send the coalesced SET_STATE batch once the quiet window expires.
- * @details This method snapshots the desired-state shadow, waits for a short
- *          period without newer writes, then emits one packed SET_STATE frame
- *          that represents the full desired batch. The mutex is held only while
- *          taking and committing the snapshot; serial I/O happens outside the
- *          lock and is guarded by a revision check before the batch is cleared.
- *          If a producer keeps changing the desired state for too long or too
- *          many times in a single batch, the bridge treats that traffic as
- *          unstable and drops the batch once the safety limits are exceeded. If
- *          the UART refuses the outbound frame, the batch is left pending so the
- *          next loop can retry the same authoritative intent instead of
- *          silently forgetting it.
+ * @brief Send at most one settled command per loop. Single writes keep their wire IDs.
+ * @details Producers can stage newer commands while the main loop writes the UART.
+ *          Only consume the targets actually written; a replacement full command or
+ *          a loss of synchronization invalidates the entire in-flight snapshot.
  */
 void ControllerSerialLink::processPendingActuatorBatch()
 {
-    const auto totalActuators = this->virtualDevice.getTotalActuators();
-    if (totalActuators == 0U)
-    {
-        return;
-    }
-
-    bool batchPending = false;
-    std::uint32_t firstDesiredUpdate_ms = 0U;
-    std::uint32_t lastDesiredUpdate_ms = 0U;
-    std::uint16_t pendingMutationCount = 0U;
-    std::uint16_t snapshotRevision = 0U;
-    DesiredActuatorStateBitset desiredSnapshot{};
-
+    using namespace lsh::bridge::protocol;
     this->lockActuatorCommandState();
-    batchPending = this->actuatorCommandBatchPending;
-    firstDesiredUpdate_ms = this->firstDesiredActuatorUpdate_ms;
-    lastDesiredUpdate_ms = this->lastDesiredActuatorUpdate_ms;
-    pendingMutationCount = this->pendingActuatorMutationCount;
-
-    if (!batchPending)
+    if (!this->actuatorCommandBatchPending)
     {
         this->unlockActuatorCommandState();
         return;
     }
 
     const auto now = timeKeeper::getTime();
-    const bool settleWindowElapsed = (now - lastDesiredUpdate_ms) >= constants::runtime::ACTUATOR_COMMAND_SETTLE_INTERVAL_MS;
-    const bool pendingWindowExceeded = (now - firstDesiredUpdate_ms) >= constants::runtime::ACTUATOR_COMMAND_MAX_PENDING_MS;
-    const bool mutationBudgetExceeded = pendingMutationCount >= constants::runtime::ACTUATOR_COMMAND_MAX_MUTATION_COUNT;
-
-    if (!settleWindowElapsed && !pendingWindowExceeded && !mutationBudgetExceeded)
+    const bool settled = now - this->lastDesiredActuatorUpdate_ms >= constants::runtime::ACTUATOR_COMMAND_SETTLE_INTERVAL_MS;
+    // Once settled, a slow UART must not turn the retry or remaining IDs into a command storm.
+    const auto activeDuration = (settled ? this->lastDesiredActuatorUpdate_ms : now) - this->firstDesiredActuatorUpdate_ms;
+    if (activeDuration >= constants::runtime::ACTUATOR_COMMAND_MAX_PENDING_MS ||
+        this->pendingActuatorMutationCount >= constants::runtime::ACTUATOR_COMMAND_MAX_MUTATION_COUNT)
     {
-        this->unlockActuatorCommandState();
-        return;
-    }
-
-    // Snapshot under the same mutex used by staging; serial I/O happens after
-    // unlocking and is committed only if this revision is still current.
-    desiredSnapshot = this->desiredActuatorStates;
-
-    if (pendingWindowExceeded || mutationBudgetExceeded)
-    {
-        // This is the "command storm" safety valve. The bridge prefers to
-        // wait for a stable intent, but it refuses to keep one batch open forever
-        // under flapping or malicious traffic. In that case it discards the
-        // unconfirmed desired state and trusts only the last authoritative
-        // controller snapshot again.
-        this->pendingActuatorStormDiagnostic.pendingDurationMs = (now - firstDesiredUpdate_ms);
-        this->pendingActuatorStormDiagnostic.mutationCount = pendingMutationCount;
+        this->pendingActuatorStormDiagnostic.pendingDurationMs = now - this->firstDesiredActuatorUpdate_ms;
+        this->pendingActuatorStormDiagnostic.mutationCount = this->pendingActuatorMutationCount;
         this->hasPendingActuatorStormDiagnostic = true;
         this->clearPendingActuatorBatchLocked();
         this->unlockActuatorCommandState();
-
-        DPL("Dropping unstable actuator batch after ", (now - firstDesiredUpdate_ms), " ms and ", pendingMutationCount,
-            " accepted changes. The desired-state shadow has been realigned "
-            "with the last authoritative controller state.");
         return;
     }
-
-    if (desiredSnapshot == this->virtualDevice.getStateBits())
+    if (!settled)
     {
-        this->desiredDirtyActuators.reset();
-        this->refreshPendingActuatorBatchStateLocked();
         this->unlockActuatorCommandState();
-        DPL("Dropping pending actuator batch: already matches authoritative "
-            "state.");
         return;
     }
 
-    snapshotRevision = this->actuatorCommandBatchRevision;
+    const bool sendFull = this->fullActuatorStatePending;
+    const auto snapshotRevision = this->actuatorCommandBatchRevision;
+    const auto desiredSnapshot = this->desiredActuatorStates;
+    const auto totalActuators = this->virtualDevice.getTotalActuators();
+    std::uint8_t index = 0U;
+    if (!sendFull)
+    {
+        while (index < totalActuators && !this->desiredDirtyActuators.test(index))
+        {
+            ++index;
+        }
+    }
+    if (index == totalActuators)
+    {
+        this->unlockActuatorCommandState();
+        return;
+    }
     this->unlockActuatorCommandState();
 
-    if (!this->sendSetStateCommand(desiredSnapshot, totalActuators))
+    if (sendFull)
     {
-        DPL("Serial TX did not accept the coalesced SET_STATE batch. Keeping the "
-            "desired-state batch pending for retry.");
-        return;
+        if (!this->sendSetStateCommand(desiredSnapshot, totalActuators))
+        {
+            return;
+        }
+    }
+    else
+    {
+        StaticJsonDocument<JSON_OBJECT_SIZE(3)> command;
+        command[KEY_PAYLOAD] = static_cast<std::uint8_t>(Command::SET_SINGLE_ACTUATOR);
+        command[KEY_ID] = this->virtualDevice.getActuatorId(index);
+        command[KEY_STATE] = desiredSnapshot.test(index) ? 1U : 0U;
+        if (!this->sendJson(command))
+        {
+            return;
+        }
     }
 
     this->lockActuatorCommandState();
-    if (!this->actuatorCommandBatchPending || this->actuatorCommandBatchRevision != snapshotRevision)
+    if (this->actuatorCommandBatchRevision == snapshotRevision)
     {
-        this->unlockActuatorCommandState();
-        DPL("A newer actuator batch arrived while SET_STATE was being sent. "
-            "Keeping the newer desired state pending.");
-        return;
+        if (sendFull)
+        {
+            this->fullActuatorStatePending = false;
+            this->desiredDirtyActuators &= (this->desiredActuatorStates ^ desiredSnapshot);
+        }
+        else if (this->desiredActuatorStates.test(index) == desiredSnapshot.test(index))
+        {
+            this->desiredDirtyActuators.reset(index);
+        }
+        this->refreshPendingActuatorBatchStateLocked();
     }
-
-    this->desiredDirtyActuators.reset();
-    this->refreshPendingActuatorBatchStateLocked();
     this->unlockActuatorCommandState();
 }
 
@@ -1139,40 +1085,15 @@ void ControllerSerialLink::clearPendingActuatorBatch()
 }
 
 /**
- * @brief Reconcile pending desired states against the latest authoritative state.
- * @details After a controller state frame arrives, commands that are already
- *          satisfied are removed from the dirty mask, while untouched actuators
- *          are updated so the desired-state shadow keeps matching reality.
+ * @brief Refresh untouched positions while preserving every outstanding explicit target.
  */
 void ControllerSerialLink::reconcileDesiredActuatorStatesFromAuthoritative()
 {
-    const auto authoritativeState = this->virtualDevice.getStateBits();
-
     this->lockActuatorCommandState();
-    if (this->actuatorCommandBatchPending)
+    if (!this->fullActuatorStatePending)
     {
-        const DesiredActuatorStateBitset previousDesired = this->desiredActuatorStates;
-        // Keep only the intents still not satisfied by the fresh authoritative state,
-        // then let all non-dirty positions snap back to controller-confirmed reality.
-        this->desiredDirtyActuators &= (previousDesired ^ authoritativeState);
-        this->desiredActuatorStates = (previousDesired & this->desiredDirtyActuators) | (authoritativeState & ~this->desiredDirtyActuators);
-        const bool wasBatchPending = this->actuatorCommandBatchPending;
-        this->refreshPendingActuatorBatchStateLocked();
-        this->bumpActuatorCommandBatchRevisionLocked();
-        if (wasBatchPending && !this->actuatorCommandBatchPending)
-        {
-            DPL("Cleared pending actuator batch during authoritative "
-                "reconciliation.");
-        }
-    }
-    else
-    {
-        // When no batch is pending, the whole desired shadow simply tracks the
-        // latest authoritative state one-to-one.
-        this->desiredActuatorStates = authoritativeState;
-        this->desiredDirtyActuators.reset();
-        this->refreshPendingActuatorBatchStateLocked();
-        this->bumpActuatorCommandBatchRevisionLocked();
+        this->desiredActuatorStates = (this->desiredActuatorStates & this->desiredDirtyActuators) |
+                                      (this->virtualDevice.getStateBits() & ~this->desiredDirtyActuators);
     }
     this->unlockActuatorCommandState();
 }

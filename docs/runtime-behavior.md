@@ -63,21 +63,20 @@ callbacks.
 
 ## Actuator Command Coalescing
 
-Inbound MQTT actuator commands are not forwarded to the controller immediately. The
-bridge keeps a short desired-state shadow and waits for the input stream to settle
-before sending one packed `SET_STATE` frame.
+The bridge waits for a quiet window before forwarding MQTT or Homie actuator writes. The
+default is `50 ms`, set by `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS`. A repeated
+pending value does not restart the window.
 
-Coalescing behavior:
+For a single relay, the bridge sends `SET_SINGLE_ACTUATOR` with its logical ID. A local
+button or an active pulse on another relay keeps control of that output. When multiple
+writes target one ID before transmission, the latest value wins. An OFF received after
+an ON was sent still reaches the controller even if the bridge is waiting for the ON
+feedback.
 
-- the quiet window defaults to `50 ms`
-- `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS` controls that window
-- duplicate pending writes do not restart the window
-- if desired state returns to the authoritative controller state before the window
-  expires, the bridge may send nothing
-- the controller remains the authoritative source of truth
-
-This reduces serial chatter and avoids emitting one full `SET_STATE` frame for every
-short burst of MQTT writes.
+An explicit packed `SET_STATE` replaces all preceding pending writes. Subsequent per-ID
+writes update their positions in that pending snapshot. The bridge sends at most one
+frame per loop and retries a frame refused by the UART. Reported state always comes from
+the controller.
 
 ## Unstable Command Storm Protection
 
@@ -95,7 +94,7 @@ When either limit is exceeded:
 
 - the pending batch is dropped
 - desired state is realigned with the last authoritative controller state
-- no `SET_STATE` frame is sent for that unstable batch
+- no further frame is sent for that unstable batch
 - a bridge-local diagnostic is queued on the MQTT `bridge` topic
 
 ## MQTT Inbound Queue Behavior
