@@ -39,6 +39,24 @@ struct DecodedFields
     return fields.hasState || fields.hasPackedState;
 }
 
+void classifyCommand(DecodedMqttCommand &command, const DecodedFields &fields) noexcept
+{
+    using protocol::Command;
+    if (command.command == Command::SET_SINGLE_ACTUATOR && fields.hasId && fields.hasState)
+    {
+        command.shape = DecodedMqttCommandShape::SetSingleActuator;
+    }
+    else if (command.command == Command::SET_STATE && fields.hasPackedState)
+    {
+        command.shape = DecodedMqttCommandShape::SetPackedState;
+    }
+    else if ((command.command == Command::NETWORK_CLICK_ACK || command.command == Command::FAILOVER_CLICK) && fields.hasType &&
+             fields.hasId && fields.hasCorrelationId)
+    {
+        command.shape = DecodedMqttCommandShape::Click;
+    }
+}
+
 #ifndef CONFIG_MSG_PACK_MQTT
 class JsonCursor
 {
@@ -300,19 +318,7 @@ private:
         return false;
     }
 
-    if (command.command == Command::SET_SINGLE_ACTUATOR && fields.hasId && fields.hasState)
-    {
-        command.shape = DecodedMqttCommandShape::SetSingleActuator;
-    }
-    else if (command.command == Command::SET_STATE && fields.hasPackedState)
-    {
-        command.shape = DecodedMqttCommandShape::SetPackedState;
-    }
-    else if ((command.command == Command::NETWORK_CLICK_ACK || command.command == Command::FAILOVER_CLICK) && fields.hasType &&
-             fields.hasId && fields.hasCorrelationId)
-    {
-        command.shape = DecodedMqttCommandShape::Click;
-    }
+    classifyCommand(command, fields);
 
     outCommand = command;
     return true;
@@ -623,19 +629,7 @@ private:
         return false;
     }
 
-    if (command.command == Command::SET_SINGLE_ACTUATOR && fields.hasId && fields.hasState)
-    {
-        command.shape = DecodedMqttCommandShape::SetSingleActuator;
-    }
-    else if (command.command == Command::SET_STATE && fields.hasPackedState)
-    {
-        command.shape = DecodedMqttCommandShape::SetPackedState;
-    }
-    else if ((command.command == Command::NETWORK_CLICK_ACK || command.command == Command::FAILOVER_CLICK) && fields.hasType &&
-             fields.hasId && fields.hasCorrelationId)
-    {
-        command.shape = DecodedMqttCommandShape::Click;
-    }
+    classifyCommand(command, fields);
 
     outCommand = command;
     return true;

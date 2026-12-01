@@ -92,8 +92,8 @@ Install from the PlatformIO Registry:
 ```ini
 lib_deps =
     ESP32Async/AsyncTCP@^3.5.0
-    labodj/homie-v5@4.1.4
-    labodj/lsh-bridge@^1.9.5
+    labodj/homie-v5@4.1.5
+    labodj/lsh-bridge@^1.9.6
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
@@ -259,7 +259,7 @@ Validated baseline:
 - ESP32
 - Arduino framework
 - `pioarduino/platform-espressif32`
-- Homie convention v5 through `labodj/homie-v5` 4.1.4 and its maintained
+- Homie convention v5 through `labodj/homie-v5` 4.1.5 and its maintained
   `bertmelis/espMqttClient` backend
 
 Recommended PlatformIO platform:

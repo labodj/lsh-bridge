@@ -22,8 +22,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: "recursive"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -69,8 +67,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: "recursive"
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -99,8 +95,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: "recursive"
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -151,8 +145,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: "recursive"
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -177,9 +169,9 @@ jobs:
       - name: Pack library and build a registry-style consumer
         run: |
           set -eu
-          package_path=$(mktemp --suffix=.tar.gz)
+          package_path="$RUNNER_TEMP/lsh-bridge.tar.gz"
           smoke_dir=$(mktemp -d)
-          trap 'rm -f "$package_path"; rm -rf "$smoke_dir"' EXIT
+          trap 'rm -rf "$smoke_dir"' EXIT
 
           platformio pkg pack --output "$package_path"
           python3 - "$package_path" <<'PY'
@@ -253,6 +245,14 @@ jobs:
 
           platformio run -d "$smoke_dir" -e release
 
+      - name: Save tested release package
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: platformio-package
+          path: ${{ runner.temp }}/lsh-bridge.tar.gz
+          if-no-files-found: error
+
   release:
     needs: [validate-generated-protocol, build-public-example, package-registry-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -287,10 +287,11 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - name: Download tested release package
+        uses: actions/download-artifact@v8
         with:
-          submodules: "recursive"
+          name: platformio-package
+          path: ${{ runner.temp }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -310,8 +311,4 @@ jobs:
             exit 1
           fi
 
-          package_path=$(mktemp --suffix=.tar.gz)
-          trap 'rm -f "$package_path"' EXIT
-
-          platformio pkg pack --output "$package_path"
-          platformio pkg publish "$package_path" --owner labodj --type library --no-interactive
+          platformio pkg publish "$RUNNER_TEMP/lsh-bridge.tar.gz" --owner labodj --type library --no-interactive

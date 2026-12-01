@@ -45,6 +45,7 @@
 #include "communication/controller_serial_link.hpp"
 #include "communication/mqtt_topics_builder.hpp"
 #include "communication/mqtt_publisher.hpp"
+#include "communication/msgpack_commands.hpp"
 #include "constants/communication_protocol.hpp"
 #include "constants/configs/homie_identity.hpp"
 #include "constants/configs/mqtt.hpp"
@@ -209,32 +210,7 @@ template <std::size_t Length> void writePayloadLiteral(lsh::bridge::communicatio
     (void)writer.write(reinterpret_cast<const std::uint8_t *>(literal), Length - 1U);
 }
 
-#ifdef CONFIG_MSG_PACK_MQTT
-void writeMsgPackUint8(lsh::bridge::communication::FixedBufferWriter &writer, std::uint8_t value)
-{
-    if (value <= 0x7FU)
-    {
-        writePayloadByte(writer, value);
-        return;
-    }
-
-    writePayloadByte(writer, 0xCCU);
-    writePayloadByte(writer, value);
-}
-
-void writeMsgPackArrayHeader(lsh::bridge::communication::FixedBufferWriter &writer, std::uint8_t elementCount)
-{
-    if (elementCount <= 15U)
-    {
-        writePayloadByte(writer, static_cast<std::uint8_t>(0x90U | elementCount));
-        return;
-    }
-
-    writePayloadByte(writer, 0xDCU);
-    writePayloadByte(writer, 0U);
-    writePayloadByte(writer, elementCount);
-}
-#else
+#ifndef CONFIG_MSG_PACK_MQTT
 void writeJsonUint8(lsh::bridge::communication::FixedBufferWriter &writer, std::uint8_t value)
 {
     if (value >= 100U)
@@ -275,13 +251,13 @@ void writeJsonUint8(lsh::bridge::communication::FixedBufferWriter &writer, std::
     writePayloadByte(writer, 0x82U);  // fixmap(2): {"p": ACTUATORS_STATE, "s": packed-bytes}
     writePayloadByte(writer, 0xA1U);
     writePayloadByte(writer, static_cast<std::uint8_t>('p'));
-    writeMsgPackUint8(writer, static_cast<std::uint8_t>(Command::ACTUATORS_STATE));
+    lsh::bridge::communication::writeMsgPackUint8(writer, static_cast<std::uint8_t>(Command::ACTUATORS_STATE));
     writePayloadByte(writer, 0xA1U);
     writePayloadByte(writer, static_cast<std::uint8_t>('s'));
-    writeMsgPackArrayHeader(writer, packedByteCount);
+    lsh::bridge::communication::writeMsgPackArrayPrefix(writer, packedByteCount);
     for (std::uint8_t byteIndex = 0U; byteIndex < packedByteCount; ++byteIndex)
     {
-        writeMsgPackUint8(writer, virtualDevice.getPackedStateByte(byteIndex));
+        lsh::bridge::communication::writeMsgPackUint8(writer, virtualDevice.getPackedStateByte(byteIndex));
     }
 #else
     writePayloadLiteral(writer, "{\"p\":");

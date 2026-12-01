@@ -5,6 +5,7 @@
 #include <ArduinoJson.h>
 #include <fstream>
 #include <string>
+#include "communication/checked_writer.hpp"
 #include "communication/msgpack_commands.hpp"
 #include "communication/msgpack_serial_framing.hpp"
 #include "utils/json_scalars.hpp"
@@ -20,6 +21,29 @@ using lsh::bridge::DecodedMqttCommand;
 using lsh::bridge::DecodedMqttCommandShape;
 using lsh::bridge::decodeMqttCommandShallow;
 using lsh::bridge::protocol::Command;
+
+void testCanonicalMsgPackBoundariesInFixedBuffer()
+{
+    using namespace lsh::bridge::communication;
+    constexpr std::uint8_t expected[]{0x7FU, 0xCCU, 0x80U, 0x9FU, 0xDCU, 0U, 16U};
+    char bytes[sizeof(expected)]{};
+    const auto encode = [](FixedBufferWriter &writer)
+    {
+        writeMsgPackUint8(writer, 127U);
+        writeMsgPackUint8(writer, 128U);
+        writeMsgPackArrayPrefix(writer, 15U);
+        writeMsgPackArrayPrefix(writer, 16U);
+    };
+    FixedBufferWriter exact(bytes, sizeof(bytes));
+    encode(exact);
+    TEST_ASSERT_FALSE(exact.overflowed());
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), exact.size());
+    TEST_ASSERT_EQUAL_MEMORY(expected, bytes, sizeof(expected));
+
+    FixedBufferWriter shortBuffer(bytes, sizeof(bytes) - 1U);
+    encode(shortBuffer);
+    TEST_ASSERT_TRUE(shortBuffer.overflowed());
+}
 
 void testValidSetSingleActuator()
 {
@@ -202,6 +226,7 @@ void testCommandAssemblyRejectsInvalidFragments()
 int main(int, char **)
 {
     UNITY_BEGIN();
+    RUN_TEST(testCanonicalMsgPackBoundariesInFixedBuffer);
     RUN_TEST(testValidSetSingleActuator);
     RUN_TEST(testSharedV3WireVectors);
     RUN_TEST(testLshRelayStateRejectsBooleans);
