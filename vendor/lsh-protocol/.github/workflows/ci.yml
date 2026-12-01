@@ -103,14 +103,12 @@ jobs:
         with:
           repository: labodj/lsh-core
           path: lsh-core
-          submodules: "recursive"
 
       - name: Checkout lsh-bridge
         uses: actions/checkout@v7
         with:
           repository: labodj/lsh-bridge
           path: lsh-bridge
-          submodules: "recursive"
 
       - name: Checkout coordinator
         uses: actions/checkout@v7
