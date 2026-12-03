@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare_example import prepare_example
+from prepare_example import EXAMPLE, prepare_example
 
 
 class PrepareExampleTest(unittest.TestCase):
@@ -20,3 +20,12 @@ class PrepareExampleTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"found {count}$"):
                         prepare_example(source, destination, source)
                     self.assertFalse(destination.exists())
+
+    def test_archive_path_preserves_spaces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "tested library.tar.gz"
+            archive.touch()
+            destination = Path(tmp) / "consumer"
+            prepare_example(EXAMPLE, destination, archive)
+            deps = (destination / "platformio.ini").read_text(encoding="utf-8").splitlines()
+            self.assertIn(f"    file://{archive}", deps)

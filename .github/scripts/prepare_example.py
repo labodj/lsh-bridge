@@ -10,7 +10,9 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "examples/basic-homie-bridge"
 
 def prepare_example(source: Path, destination: Path, library: Path) -> None:
     library = library.resolve(strict=True)
-    dependency = f"lsh-bridge=symlink://{library}" if library.is_dir() else library.as_uri()
+    # PlatformIO treats the path after file:// literally, including spaces.
+    prefix = "lsh-bridge=symlink://" if library.is_dir() else "file://"
+    dependency = f"{prefix}{library}"
     ini, matches = re.subn(
         r"^([ \t]*)labodj/lsh-bridge@[^\r\n]*$",
         lambda match: match[1] + dependency,
