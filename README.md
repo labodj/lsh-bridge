@@ -74,8 +74,10 @@ The example also keeps CI-backed variants for codec and optimization coverage:
 - `release_msgpack_mqtt`: MessagePack on serial and MQTT
 - `release_json_serial_msgpack_mqtt`: JSON on serial, MessagePack on MQTT
 
-Keep the `release` profile for the first bring-up. Change codecs, topic names or
-capacity limits after the controller, bridge and MQTT path have worked once together.
+Before pairing this binary with a controller,
+[match its name length, capacities and UART settings](https://github.com/labodj/lsh-bridge/blob/main/docs/compile-time-configuration.md#first-bring-up-baseline).
+The standalone example allows 4 characters for the name. The launcher generates the
+matching limit for its starter device, `panel`.
 
 ## Embed the Library
 

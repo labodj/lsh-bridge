@@ -12,16 +12,30 @@ diagnostics, read
 
 ## First Bring-up Baseline
 
-For a first bring-up:
+The bundled `release` matches the public multi-device controller example (`j1` and
+`j2`): UART at 250000 baud with MsgPack, MQTT with JSON, and room for 12 actuators, 12
+buttons and a 4-character device name.
 
-- build the bundled `release` environment unchanged
-- keep the example topic layout and service topic
-- keep the example codec choices until the controller-to-MQTT path works once
-- make capacities large enough for the controller profile flashed into `lsh-core`
-- match serial baud exactly with the controller
+For an installation made with the
+[stack launcher](https://github.com/labodj/labo-smart-home#quick-start), run
+`python lsh-stack.pyz setup` from its root. The launcher derives the bridge flags for
+your controllers. For a manually configured bridge:
 
-Most first bring-up surprises come from changing several of those at the same time. Get
-one predictable successful boot first, then tune deliberately.
+1. Open the controller's `lsh_devices.toml`. Read the public `name` under
+   `[devices.<key>]` and count its actuators and buttons. Across all controllers sharing
+   this bridge binary, allow for the longest name and the largest of each count.
+2. In [the example's build flags](../examples/basic-homie-bridge/platformio.ini), set
+   the three limits below before compiling. For example, change
+   `CONFIG_MAX_NAME_LENGTH=4U` to `5U` for `panel` or `7U` for `kitchen`.
+3. Match the controller's serial baud and codec to the bridge. Keep the example MQTT
+   topics and codec unless your MQTT client or coordinator uses different settings.
+
+If the bridge logs `Device name is too long for this bridge build.`, check the public
+name against the compiled limit. After provisioning, request a
+[service ping](https://github.com/labodj/labo-smart-home/blob/main/TROUBLESHOOTING.md#send-a-service-ping).
+A fresh reply with both `controller_connected=true` and `runtime_synchronized=true`
+confirms that the bridge has received the controller's topology and state. See
+[runtime behavior](./runtime-behavior.md#service_ping_reply) for the reply fields.
 
 ## Capacity and Validation
 
