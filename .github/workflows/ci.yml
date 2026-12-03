@@ -9,36 +9,38 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
 
 jobs:
   quality:
+    outputs:
+      platform-digest: ${{ steps.platform.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "lts/*"
           cache: "npm"
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
       - name: Install uv
-        run: python3 -m pip install --upgrade pip uv
+        run: python3 -m pip install uv==0.13.10
 
       - name: Cache uv
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
           key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
@@ -50,34 +52,30 @@ jobs:
       - name: Install Python tooling
         run: uv sync --locked --all-groups
 
-      - name: Run shared quality gate
-        run: npm run check
-
-      - name: Test diagnostics with an isolated MQTT broker
+      - name: Install MQTT broker for loopback tests
         run: |
           sudo apt-get update
           sudo apt-get install --yes mosquitto
-          npm run test:tools
+          command -v mosquitto
 
-  validate-generated-protocol:
-    needs: quality
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
+      - name: Run shared quality gate
+        run: npm run check
 
       - name: Validate generated protocol artifacts
         run: python3 tools/update_lsh_protocol.py --check
 
+      - name: Identify the stable PlatformIO toolchain for the cache
+        id: platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest=$(gh api repos/pioarduino/platform-espressif32/releases/tags/stable --jq '.assets[] | select(.name == "platform-espressif32.zip") | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=${digest#sha256:}" >> "$GITHUB_OUTPUT"
+          echo "pioarduino stable: $digest" >> "$GITHUB_STEP_SUMMARY"
+
   build-public-example:
-    needs: validate-generated-protocol
+    needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -94,24 +92,25 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
-      - name: Cache PlatformIO packages
-        uses: actions/cache@v6
+      - name: Restore PlatformIO packages
+        id: pio-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
           key:
-            ${{ runner.os }}-platformio-${{ hashFiles('library.json',
+            ${{ runner.os }}-${{ runner.arch }}-pio6.2.0-${{
+            needs.quality.outputs.platform-digest }}-${{ hashFiles('library.json',
             'examples/basic-homie-bridge/platformio.ini') }}
-          restore-keys: ${{ runner.os }}-platformio-
 
       - name: Install PlatformIO
         run: python3 -m pip install --upgrade pip "platformio==6.2.0"
@@ -137,31 +136,41 @@ jobs:
         if: matrix.env == 'release'
         run: platformio test -e native_json -e native_msgpack
 
+      - name: Save PlatformIO packages once per toolchain
+        if: matrix.env == 'release' && steps.pio-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ steps.pio-cache.outputs.cache-primary-key }}
+
   package-registry-smoke:
-    needs: validate-generated-protocol
+    needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
       - name: Cache PlatformIO packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
           key:
-            ${{ runner.os }}-platformio-package-smoke-${{ hashFiles('library.json',
-            'examples/basic-homie-bridge/platformio.ini') }}
-          restore-keys: ${{ runner.os }}-platformio-package-smoke-
+            ${{ runner.os }}-${{ runner.arch }}-pio6.2.0-${{
+            needs.quality.outputs.platform-digest }}-package-smoke-${{
+            hashFiles('library.json', 'examples/basic-homie-bridge/platformio.ini') }}
 
       - name: Install PlatformIO
         run: python3 -m pip install --upgrade pip "platformio==6.2.0"
@@ -174,52 +183,8 @@ jobs:
           trap 'rm -rf "$smoke_dir"' EXIT
 
           platformio pkg pack --output "$package_path"
-          python3 - "$package_path" <<'PY'
-          import re
-          import sys
-          import tarfile
-          from urllib.parse import urlsplit
-
-          package_path = sys.argv[1]
-          inline_link = re.compile(r"!?\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-          reference_link = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)", re.MULTILINE)
-
-          def is_external(url: str) -> bool:
-              parsed = urlsplit(url)
-              return bool(parsed.scheme) or url.startswith("#")
-
-          def markdown_links(markdown: str):
-              yield from (match.group(1) for match in inline_link.finditer(markdown))
-              yield from (match.group(1) for match in reference_link.finditer(markdown))
-
-          with tarfile.open(package_path, "r:gz") as package:
-              markdown_members = sorted(
-                  member.name.rstrip("/")
-                  for member in package.getmembers()
-                  if member.isfile() and member.name.endswith(".md")
-              )
-
-              errors = []
-              for name in markdown_members:
-                  content = package.extractfile(name).read().decode("utf-8")
-                  for raw_url in markdown_links(content):
-                      url = raw_url.strip("<>")
-                      if is_external(url):
-                          continue
-                      parsed = urlsplit(url)
-                      if not parsed.path:
-                          continue
-                      errors.append(f"{name}: registry markdown uses relative link {raw_url}")
-
-              if errors:
-                  raise SystemExit("\n".join(errors))
-          PY
-          tar -tzf "$package_path" | grep -F "docs/runtime-behavior.md"
-          tar -tzf "$package_path" | grep -F "examples/basic-homie-bridge/platformio.ini"
-          tar -tzf "$package_path" | grep -F "src/lsh_bridge.hpp"
-          ! tar -tzf "$package_path" | grep -E '(^|/)(\.pio|\.github|vendor)(/|$)'
-          tar -tzf "$package_path" | grep -Fx "tools/mqtt_diagnostics.py"
-          ! tar -tzf "$package_path" | grep '^tools/' | grep -v '^tools/mqtt_diagnostics.py$'
+          python3 -m unittest discover -s .github/scripts
+          python3 .github/scripts/check_registry_package.py "$package_path"
 
           mkdir -p "$smoke_dir/include" "$smoke_dir/src"
           cp examples/basic-homie-bridge/include/lsh_etl_profile_override.h "$smoke_dir/include/"
@@ -247,14 +212,14 @@ jobs:
 
       - name: Save tested release package
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: platformio-package
           path: ${{ runner.temp }}/lsh-bridge.tar.gz
           if-no-files-found: error
 
   release:
-    needs: [validate-generated-protocol, build-public-example, package-registry-smoke]
+    needs: [quality, build-public-example, package-registry-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -263,7 +228,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify library version matches tag
         run: |
@@ -275,7 +240,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           name: lsh-bridge ${{ github.ref_name }}
           generate_release_notes: true
@@ -288,13 +253,13 @@ jobs:
 
     steps:
       - name: Download tested release package
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: platformio-package
           path: ${{ runner.temp }}
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
