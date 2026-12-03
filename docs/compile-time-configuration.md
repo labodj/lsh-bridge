@@ -24,8 +24,9 @@ your controllers. For a manually configured bridge:
 1. Open the controller's `lsh_devices.toml`. Read the public `name` under
    `[devices.<key>]` and count its actuators and buttons. Across all controllers sharing
    this bridge binary, allow for the longest name and the largest of each count.
-2. In [the example's build flags](../examples/basic-homie-bridge/platformio.ini), set
-   the three limits below before compiling. For example, change
+2. In
+   [the example's build flags](https://github.com/labodj/lsh-bridge/blob/main/examples/basic-homie-bridge/platformio.ini),
+   set the three limits below before compiling. For example, change
    `CONFIG_MAX_NAME_LENGTH=4U` to `5U` for `panel` or `7U` for `kitchen`.
 3. Match the controller's serial baud and codec to the bridge. Keep the example MQTT
    topics and codec unless your MQTT client or coordinator uses different settings.
@@ -35,7 +36,8 @@ name against the compiled limit. After provisioning, request a
 [service ping](https://github.com/labodj/labo-smart-home/blob/main/TROUBLESHOOTING.md#send-a-service-ping).
 A fresh reply with both `controller_connected=true` and `runtime_synchronized=true`
 confirms that the bridge has received the controller's topology and state. See
-[runtime behavior](./runtime-behavior.md#service_ping_reply) for the reply fields.
+[runtime behavior](https://github.com/labodj/lsh-bridge/blob/main/docs/runtime-behavior.md#service_ping_reply)
+for the reply fields.
 
 ## Capacity and Validation
 
