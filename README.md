@@ -13,22 +13,12 @@ The reference path documented here is one bridge per controller: a Controllino-s
 device running `lsh-core`, an ESP32 running `lsh-bridge`, an MQTT broker, and the LSH
 coordinator or Node-RED logic layer above it.
 
-If you are new to LSH as a whole, start with the
-[`labo-smart-home` documentation map](https://github.com/labodj/labo-smart-home/blob/main/DOCS.md)
-before tuning bridge settings.
-
-For a first end-to-end installation, prefer the stack-generated path over copying
-capacity, topic and codec flags by hand:
-
-```bash
-lsh-stack new my-lsh-installation
-cd my-lsh-installation
-lsh-stack setup
-```
-
-That command creates the consumer PlatformIO projects and writes the bridge
-`platformio-bridge.ini`, coordinator config, Node-RED settings and deploy plan from the
-same controller TOML.
+For a first installation, follow the
+[LSH Quick Start](https://github.com/labodj/labo-smart-home#quick-start) to download the
+launcher, create the starter and compile its firmware. You can build it on your computer
+before connecting either board. Edit `core/lsh_devices.toml` for buttons, relays and
+pins, and `lsh_stack.toml` for bridge profiles, MQTT settings and actions shared across
+devices.
 
 The `main` branch can move ahead of tagged releases. For downstream projects, prefer
 released tags unless you are intentionally testing coordinated unreleased work across
@@ -67,12 +57,14 @@ reboots rather than from devices appearing dynamically at runtime.
 
 ## First Build
 
-The practical starting reference is the bundled PlatformIO example:
+To build the library example, open a terminal at the root of an
+[`lsh-bridge` checkout](https://github.com/labodj/lsh-bridge) and run:
 
 ```bash
 platformio run -d examples/basic-homie-bridge -e release
 ```
 
+On success, find `firmware.bin` under `examples/basic-homie-bridge/.pio/build/release/`.
 The example also keeps CI-backed variants for codec and optimization coverage:
 
 - `release`: conservative first build
@@ -143,10 +135,12 @@ After flashing the bridge for the first time, join its `LaboSmartHome-<hardware 
 Wi-Fi network. Open `http://192.168.123.1` and enter the Wi-Fi and MQTT settings. For
 the public starter, set **Device ID** to `panel`, the controller's configured public
 name. With the default base topic, the bridge publishes `ready` to
-`homie/5/panel/$state` when Homie startup completes.
+`homie/5/panel/$state` when Homie startup completes. A fresh service ping reply on
+`LSH/panel/bridge` should also report `controller_connected=true` and
+`runtime_synchronized=true` before you rely on the controller state.
 
 The
-[Homie setup portal guide](https://github.com/labodj/homie-esp8266/blob/main/docs/advanced-usage/ui-bundle.md)
+[Homie setup portal guide](https://github.com/labodj/homie-esp8266/blob/develop/docs/advanced-usage/ui-bundle.md)
 explains the fields. Follow the
 [first controller connection checks](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge)
 to verify that the UART link is synchronized and read the first relay state.
@@ -220,26 +214,19 @@ topic sizes, protocol codecs or Homie identity. The most common groups are:
 Use the bundled example as the starting point. The complete reference lives in
 [docs/compile-time-configuration.md](https://github.com/labodj/lsh-bridge/blob/main/docs/compile-time-configuration.md).
 
-For full-stack installations, prefer generating these flags from the controller contract
-with the `labo-smart-home` stack composer. The generated `platformio-bridge.ini` creates
-one wide bridge firmware environment per profile. Device names are upload targets, not
-firmware variants:
-
-```ini
-[platformio]
-extra_configs = generated/platformio-bridge.ini
-```
+In a launcher-created installation, `lsh_stack.toml` selects the bridge profile. The
+launcher adds the generated PlatformIO configuration for you. From the installation
+directory, build the starter profile with:
 
 ```bash
-platformio run -e bridge_littlefs
-platformio run -e bridge_littlefs_usb_j1 -t upload
+platformio run -d bridge -e bridge_littlefs
 ```
 
-In the one-project workflow, `lsh-bridge` stays a normal PlatformIO dependency. The
-generated environments remove the need to copy capacity, topic and codec flags by hand,
-and persistent local extensions can live outside `generated/`. Firmware OTA for this
-bridge is MQTT/Homie-based: use the stack-generated `LSH OTA <device>` custom targets or
-the generated `deploy-plan.json` command for your MQTT OTA helper.
+Bridges with the same profile share a binary. For a particular device's first USB
+upload, open its instructions in `generated/README.generated.md`. Once it has joined
+Wi-Fi and MQTT, the
+[bridge upload guide](https://github.com/labodj/labo-smart-home/blob/main/STACK_CONFIG.md#bridge-uploads)
+covers subsequent OTA updates.
 
 ## Documentation
 
