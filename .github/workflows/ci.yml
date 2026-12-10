@@ -40,7 +40,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install uv
-        run: python3 -m pip install uv==0.13.10
+        run: python3 -m pip install uv==0.13.13
 
       - name: Cache uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
