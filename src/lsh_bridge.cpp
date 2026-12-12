@@ -1544,6 +1544,47 @@ public:
         DPL("Dropping MQTT command because internal command routing is inconsistent.");
     }
 
+    // The MQTT callback copies a complete payload into the bounded queue.
+    // The loop owns the dequeued bytes and the shallow decode for this call.
+    // Stage values only. Neither borrowed pointer survives the dispatch.
+    void processActuatorWrite(lsh::bridge::protocol::Command command,
+                              const char *payload,
+                              std::size_t payloadLength,
+                              const DecodedMqttCommand *decodedCommand)
+    {
+        // Both forms address the current topology. During resync a valid ID
+        // or bit position could belong to a different physical output.
+        if (!virtualDevice.isRuntimeSynchronized())
+        {
+            return;
+        }
+
+        if (command == lsh::bridge::protocol::Command::SET_SINGLE_ACTUATOR)
+        {
+            if (decodedCommand != nullptr && decodedCommand->shape == DecodedMqttCommandShape::SetSingleActuator)
+            {
+                if (!controllerSerialLink.stageSingleActuatorCommand(decodedCommand->actuatorId, decodedCommand->state))
+                {
+                    DPL("Dropping invalid MQTT SET_SINGLE_ACTUATOR command decoded by the shallow parser.");
+                }
+                return;
+            }
+            processDocumentBackedDeviceTopicCommand<constants::controllerSerial::MQTT_SET_SINGLE_ACTUATOR_DOC_SIZE>(command, payload,
+                                                                                                                    payloadLength);
+            return;
+        }
+
+        if (decodedCommand != nullptr && decodedCommand->shape == DecodedMqttCommandShape::SetPackedState)
+        {
+            if (!controllerSerialLink.stageDesiredPackedStateBytes(decodedCommand->packedStateBytes, decodedCommand->packedStateLength))
+            {
+                DPL("Dropping invalid MQTT SET_STATE command decoded by the shallow parser.");
+            }
+            return;
+        }
+        processDocumentBackedDeviceTopicCommand<constants::controllerSerial::MQTT_SET_STATE_DOC_SIZE>(command, payload, payloadLength);
+    }
+
     /**
      * @brief Process one validated device-topic MQTT command.
      * @details Device-topic commands are device-scoped and therefore may touch
@@ -1554,6 +1595,7 @@ public:
      * @param command parsed command identifier.
      * @param payload raw MQTT payload bytes as received from the broker.
      * @param payloadLength number of bytes available at `payload`.
+     * @param decodedCommand Optional shallow decode borrowed from the queue consumer.
      */
     void processDeviceTopicCommand(lsh::bridge::protocol::Command command,
                                    const char *payload,
@@ -1630,42 +1672,8 @@ public:
             return;
 
         case Command::SET_SINGLE_ACTUATOR:
-            // During re-sync or topology migration the bridge must not reinterpret
-            // actuator writes against a stale cached model. Dropping them is
-            // safer than forwarding ambiguous intent to the controller.
-            if (!virtualDevice.isRuntimeSynchronized())
-            {
-                return;
-            }
-            if (decodedCommand != nullptr && decodedCommand->shape == DecodedMqttCommandShape::SetSingleActuator)
-            {
-                if (!controllerSerialLink.stageSingleActuatorCommand(decodedCommand->actuatorId, decodedCommand->state))
-                {
-                    DPL("Dropping invalid MQTT SET_SINGLE_ACTUATOR command decoded by the shallow parser.");
-                }
-                return;
-            }
-            processDocumentBackedDeviceTopicCommand<constants::controllerSerial::MQTT_SET_SINGLE_ACTUATOR_DOC_SIZE>(command, payload,
-                                                                                                                    payloadLength);
-            return;
-
         case Command::SET_STATE:
-            // During re-sync or topology migration the bridge must not reinterpret
-            // actuator writes against a stale cached model. Dropping them is
-            // safer than forwarding ambiguous intent to the controller.
-            if (!virtualDevice.isRuntimeSynchronized())
-            {
-                return;
-            }
-            if (decodedCommand != nullptr && decodedCommand->shape == DecodedMqttCommandShape::SetPackedState)
-            {
-                if (!controllerSerialLink.stageDesiredPackedStateBytes(decodedCommand->packedStateBytes, decodedCommand->packedStateLength))
-                {
-                    DPL("Dropping invalid MQTT SET_STATE command decoded by the shallow parser.");
-                }
-                return;
-            }
-            processDocumentBackedDeviceTopicCommand<constants::controllerSerial::MQTT_SET_STATE_DOC_SIZE>(command, payload, payloadLength);
+            processActuatorWrite(command, payload, payloadLength, decodedCommand);
             return;
 
         case Command::NETWORK_CLICK_ACK:
