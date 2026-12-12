@@ -55,6 +55,10 @@ public:
      */
     auto write(std::uint8_t byte) -> std::size_t
     {
+        if (this->writeFailed)
+        {
+            return 0U;
+        }
         const auto writtenBytes = this->sink.write(byte);
         if (writtenBytes != 1U)
         {
@@ -75,7 +79,7 @@ public:
      */
     auto write(const std::uint8_t *buffer, std::size_t size) -> std::size_t
     {
-        if (size == 0U)
+        if (this->writeFailed || size == 0U)
         {
             return 0U;
         }

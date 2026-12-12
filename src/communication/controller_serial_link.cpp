@@ -31,6 +31,8 @@
 #include <etl/bitset.h>
 
 #include "communication/checked_writer.hpp"
+#include "communication/frame_reader.hpp"
+#include "constants/transport.hpp"
 #include "communication/msgpack_commands.hpp"
 #include "constants/controller_serial.hpp"
 #include "constants/communication_protocol.hpp"
@@ -73,7 +75,6 @@ using DesiredActuatorStateBitset = ControllerSerialLink::DesiredActuatorStateBit
     case DeserializeExitCode::OK_BOOT:
     case DeserializeExitCode::OK_NETWORK_CLICK_REQUEST:
     case DeserializeExitCode::OK_NETWORK_CLICK_CONFIRM:
-    case DeserializeExitCode::OK_OTHER_PAYLOAD:
         return true;
 
     default:
@@ -82,7 +83,7 @@ using DesiredActuatorStateBitset = ControllerSerialLink::DesiredActuatorStateBit
 }
 
 static_assert(isLivenessEligibleFrameType(DeserializeExitCode::OK_DETAILS));
-static_assert(isLivenessEligibleFrameType(DeserializeExitCode::OK_OTHER_PAYLOAD));
+static_assert(!isLivenessEligibleFrameType(DeserializeExitCode::OK_OTHER_PAYLOAD));
 static_assert(!isLivenessEligibleFrameType(DeserializeExitCode::ERR_UNKNOWN_PAYLOAD));
 
 /**
@@ -352,13 +353,14 @@ auto parseReceivedDetailsSnapshot(const JsonDocument &receivedDoc, DeviceDetails
         return DeserializeExitCode::ERR_PROTOCOL_MAJOR_MISMATCH;
     }
 
-    const char *const deviceName = receivedDoc[KEY_NAME];
+    const auto name = receivedDoc[KEY_NAME].as<JsonString>();
+    const char *const deviceName = name.c_str();
     if (deviceName == nullptr)
     {
         return DeserializeExitCode::ERR_NO_NAME;
     }
 
-    const std::size_t deviceNameLength = std::strlen(deviceName);
+    const std::size_t deviceNameLength = name.size();
     if (deviceNameLength == 0U)
     {
         return DeserializeExitCode::ERR_NO_NAME;
@@ -545,8 +547,7 @@ auto ControllerSerialLink::sendFramedMsgPackBuffer(const std::uint8_t *buffer, s
     }
 
     const std::size_t writtenPayloadBytes = framedWriter.write(buffer, length);
-    const bool frameEnded = framedWriter.endFrame();
-    return writtenPayloadBytes == length && frameEnded;
+    return writtenPayloadBytes == length && framedWriter.endFrame();
 }
 #endif
 
@@ -580,9 +581,14 @@ auto ControllerSerialLink::sendJson(constants::payloads::StaticType payloadType)
 
     if (!payloadToSend.empty())
     {
+        if (!beginTransmission())
+        {
+            return false;
+        }
         const std::size_t writtenBytes = this->serial->write(payloadToSend.data(), payloadToSend.size());
         if (writtenBytes != payloadToSend.size())
         {
+            txIncomplete = writtenBytes != 0U;
             return false;
         }
         this->updateLastSentTime();
@@ -609,6 +615,10 @@ auto ControllerSerialLink::sendJson(const JsonDocument &json) -> bool
     DP_CONTEXT();
     DP("↑ Document to send: ");
     DPJ(json);
+    if (!beginTransmission())
+    {
+        return false;
+    }
 #ifdef CONFIG_MSG_PACK_ARDUINO
     MsgPackFrameWriter framedWriter(*this->serial);
     if (!framedWriter.beginFrame())
@@ -618,7 +628,7 @@ auto ControllerSerialLink::sendJson(const JsonDocument &json) -> bool
 
     lsh::bridge::communication::CheckedWriter<Print> checkedWriter(framedWriter);
     const std::size_t writtenPayloadBytes = serializeMsgPack(json, checkedWriter);
-    const bool frameEnded = framedWriter.endFrame();
+    const bool frameEnded = !checkedWriter.failed() && framedWriter.endFrame();
     if (writtenPayloadBytes == 0U || checkedWriter.failed() || !frameEnded)
     {
         return false;
@@ -631,6 +641,7 @@ auto ControllerSerialLink::sendJson(const JsonDocument &json) -> bool
     const std::size_t writtenDelimiterBytes = checkedWriter.write(static_cast<std::uint8_t>('\n'));
     if (writtenPayloadBytes == 0U || writtenDelimiterBytes != 1U || checkedWriter.failed())
     {
+        txIncomplete = writtenPayloadBytes != 0U;
         return false;
     }
 #endif  // CONFIG_MSG_PACK_ARDUINO
@@ -651,7 +662,7 @@ auto ControllerSerialLink::sendJson(const JsonDocument &json) -> bool
 auto ControllerSerialLink::sendJson(const char *buffer, size_t length) -> bool
 {
     DP_CONTEXT();
-    if (!buffer || length == 0)
+    if (!buffer || length == 0 || !beginTransmission())
         return false;
 #ifdef CONFIG_MSG_PACK_ARDUINO
     if (!this->sendFramedMsgPackBuffer(reinterpret_cast<const std::uint8_t *>(buffer), length))
@@ -661,9 +672,10 @@ auto ControllerSerialLink::sendJson(const char *buffer, size_t length) -> bool
 #else
     const std::size_t writtenPayloadBytes = this->serial->write(reinterpret_cast<const uint8_t *>(buffer), length);
     // Append the newline delimiter ONLY for JSON-based communication.
-    const std::size_t writtenDelimiterBytes = this->serial->write("\n", 1);
+    const std::size_t writtenDelimiterBytes = writtenPayloadBytes == length ? this->serial->write("\n", 1) : 0U;
     if (writtenPayloadBytes != length || writtenDelimiterBytes != 1U)
     {
+        txIncomplete = writtenPayloadBytes != 0U;
         return false;
     }
 #endif
@@ -682,6 +694,10 @@ auto ControllerSerialLink::sendSetStateCommand(const DesiredActuatorStateBitset 
     DP_CONTEXT();
     using namespace lsh::bridge::protocol;
 
+    if (!beginTransmission())
+    {
+        return false;
+    }
     const std::uint8_t byteCount = packedStateByteCount(totalActuators);
 #ifdef CONFIG_MSG_PACK_ARDUINO
     MsgPackFrameWriter framedWriter(*this->serial);
@@ -694,7 +710,7 @@ auto ControllerSerialLink::sendSetStateCommand(const DesiredActuatorStateBitset 
     lsh::bridge::communication::writePackedState(checkedWriter, byteCount, [&](std::uint8_t index)
                                                  { return packedStateByteFromBits(desiredSnapshot, index, totalActuators); });
 
-    const bool frameEnded = framedWriter.endFrame();
+    const bool frameEnded = !checkedWriter.failed() && framedWriter.endFrame();
     if (checkedWriter.failed() || !frameEnded)
     {
         return false;
@@ -731,6 +747,10 @@ auto ControllerSerialLink::sendClickCommand(lsh::bridge::protocol::Command comma
 {
     DP_CONTEXT();
     using namespace lsh::bridge::protocol;
+    if (!beginTransmission())
+    {
+        return false;
+    }
 
 #ifdef CONFIG_MSG_PACK_ARDUINO
     MsgPackFrameWriter framedWriter(*this->serial);
@@ -742,7 +762,7 @@ auto ControllerSerialLink::sendClickCommand(lsh::bridge::protocol::Command comma
     lsh::bridge::communication::CheckedWriter<Print> checkedWriter(framedWriter);
     lsh::bridge::communication::writeClick(checkedWriter, command, clickType, clickableId, correlationId);
 
-    const bool frameEnded = framedWriter.endFrame();
+    const bool frameEnded = !checkedWriter.failed() && framedWriter.endFrame();
     if (checkedWriter.failed() || !frameEnded)
     {
         return false;
@@ -1201,27 +1221,38 @@ void ControllerSerialLink::onMessage(MessageCallback callback)
 void ControllerSerialLink::dispatchReceivedMessage()
 {
     const auto messageType = this->deserialize();
-    auto validationResult = messageType;
     ReceivedState state{};
+    const auto dispatch = [&](DeserializeExitCode validationResult)
+    {
+        if (isLivenessEligibleFrameType(validationResult))
+        {
+            this->updateLastReceivedTime();
+        }
+        if (this->messageCallback.is_valid())
+        {
+            this->messageCallback(messageType, this->receivedDoc, state);
+        }
+    };
+
+    if (messageType == DeserializeExitCode::OK_DETAILS)
+    {
+        // Only DETAILS needs a topology snapshot. Dispatch while the borrowed pointer is valid.
+        DeviceDetailsSnapshot details{};
+        const auto result = parseReceivedDetailsSnapshot(this->receivedDoc, details);
+        if (result == DeserializeExitCode::OK_DETAILS)
+        {
+            state.details = &details;
+        }
+        dispatch(result);
+        return;
+    }
     if (messageType == DeserializeExitCode::OK_STATE)
     {
         state.result = decodeReceivedPackedState(this->receivedDoc, this->virtualDevice.getTotalActuators(), state.mask);
-        validationResult = state.result;
+        dispatch(state.result);
+        return;
     }
-    else if (messageType == DeserializeExitCode::OK_DETAILS)
-    {
-        DeviceDetailsSnapshot details{};
-        validationResult = parseReceivedDetailsSnapshot(this->receivedDoc, details);
-    }
-
-    if (isLivenessEligibleFrameType(validationResult))
-    {
-        this->updateLastReceivedTime();
-    }
-    if (this->messageCallback.is_valid())
-    {
-        this->messageCallback(messageType, this->receivedDoc, state);
-    }
+    dispatch(messageType);
 }
 
 /**
@@ -1255,6 +1286,7 @@ void ControllerSerialLink::processSerialBuffer()
         const auto consumeResult = this->msgPackFrameReceiver.consumeByte(static_cast<std::uint8_t>(rawByte), nowRealTime_ms);
         if (consumeResult == MsgPackFrameConsumeResult::FrameDiscarded)
         {
+            reportFrameError();
             DPL("Discarded malformed framed MsgPack controller payload.");
             continue;
         }
@@ -1265,11 +1297,12 @@ void ControllerSerialLink::processSerialBuffer()
         }
 
         this->receivedDoc.clear();
-        const DeserializationError deserializationError =
-            deserializeMsgPack(this->receivedDoc, this->msgPackFrameReceiver.frameData(), this->msgPackFrameReceiver.frameLength());
+        lsh::transport::FrameReader reader(this->msgPackFrameReceiver.frameData(), this->msgPackFrameReceiver.frameLength());
+        const DeserializationError deserializationError = deserializeMsgPack(this->receivedDoc, reader);
         this->msgPackFrameReceiver.reset();
-        if (deserializationError != DeserializationError::Ok)
+        if (deserializationError != DeserializationError::Ok || !reader.empty())
         {
+            reportFrameError();
             DPL("MsgPack deserialization error: ", deserializationError.c_str());
             return;
         }
@@ -1309,20 +1342,22 @@ void ControllerSerialLink::processSerialBuffer()
 
             this->rxBuffer[this->rxBufferIndex] = '\0';
             this->receivedDoc.clear();
-            DeserializationError deserializationError = deserializeJson(this->receivedDoc, this->rxBuffer, this->rxBufferIndex);
+            lsh::transport::FrameReader reader(this->rxBuffer, this->rxBufferIndex);
+            const auto deserializationError = deserializeJson(this->receivedDoc, reader);
             this->rxBufferIndex = 0;
 
-            if (deserializationError == DeserializationError::Ok)
+            if (deserializationError == DeserializationError::Ok && reader.jsonComplete())
             {
                 this->dispatchReceivedMessage();
                 return;
             }
             else
             {
+                reportFrameError();
                 DPL("Deserialization err: ", deserializationError.c_str(), " on message: ", this->rxBuffer);
             }
         }
-        else if (receivedChar >= 32)
+        else
         {
             if (this->rxBufferIndex < sizeof(this->rxBuffer) - 1)
             {
@@ -1334,6 +1369,7 @@ void ControllerSerialLink::processSerialBuffer()
                 // otherwise the payload tail could be mistaken for a new command.
                 this->rxBufferIndex = 0;
                 this->discardInputUntilNewline = true;
+                reportFrameError();
                 DPL("Buffer overflow during serial read! Message discarded.");
             }
         }
@@ -1421,6 +1457,7 @@ auto ControllerSerialLink::canPing() const -> bool
 void ControllerSerialLink::updateLastSentTime()
 {
     // DP_CONTEXT(); pollutes serial
+    txIncomplete = false;
     this->lastSentPayloadTime_ms = timeKeeper::getTime();
 }
 
@@ -1486,4 +1523,34 @@ auto ControllerSerialLink::isConnected() const -> bool
     using constants::ping::CONNECTION_TIMEOUT_CONTROLLINO_MS;
     return this->hasSeenControllerTraffic &&
            ((timeKeeper::getTime() - this->lastReceivedPayloadTime_ms) < CONNECTION_TIMEOUT_CONTROLLINO_MS);
+}
+
+// A short write may have stopped halfway through a number or an escape.
+// Abort that frame before the next attempt. Only a completed send clears the flag.
+bool ControllerSerialLink::beginTransmission()
+{
+    if (txIncomplete)
+    {
+#ifdef CONFIG_MSG_PACK_ARDUINO
+        using namespace lsh::bridge::transport;
+        constexpr std::uint8_t abortFrame[] = {MSGPACK_FRAME_ESCAPE, 0U, MSGPACK_FRAME_END};
+#else
+        constexpr std::uint8_t abortFrame[] = {'!', '\n'};
+#endif
+        if (serial->write(abortFrame, sizeof(abortFrame)) != sizeof(abortFrame))
+        {
+            return false;
+        }
+    }
+    txIncomplete = true;
+    return true;
+}
+
+void ControllerSerialLink::reportFrameError()
+{
+    if (messageCallback.is_valid())
+    {
+        receivedDoc.clear();
+        messageCallback(constants::DeserializeExitCode::ERR_JSON_ERROR, receivedDoc, ReceivedState{});
+    }
 }

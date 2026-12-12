@@ -51,6 +51,14 @@ static constexpr const std::uint32_t TOPOLOGY_REBOOT_GRACE_MS =
     CONFIG_TOPOLOGY_REBOOT_GRACE_MS;  //!< Hard grace window given to the MQTT client before rebooting after a successful topology save.
 #endif  // CONFIG_TOPOLOGY_REBOOT_GRACE_MS
 
+// Silence is not proof of an unchanged controller: a complete STATE may have been lost.
+#ifndef CONFIG_STATE_RECONCILE_INTERVAL_MS
+inline constexpr std::uint32_t STATE_RECONCILE_INTERVAL_MS = 60000U;
+#else
+inline constexpr std::uint32_t STATE_RECONCILE_INTERVAL_MS = CONFIG_STATE_RECONCILE_INTERVAL_MS;
+#endif
+static_assert(STATE_RECONCILE_INTERVAL_MS > 0U);
+
 #ifndef CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS
 static constexpr const std::uint32_t STATE_PUBLISH_SETTLE_INTERVAL_MS =
     40U;  //!< Quiet window used before publishing cached state changes to MQTT and Homie.

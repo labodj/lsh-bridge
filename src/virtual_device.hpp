@@ -185,11 +185,23 @@ public:
     }
 
     void clearDirtyActuators() noexcept;
+    void clearActuatorDirty(std::uint8_t index) noexcept
+    {
+        dirtyActuators.reset(index);
+    }
+    void markActuatorDirty(std::uint8_t index) noexcept
+    {
+        dirtyActuators.set(index);
+    }
 
     auto isRuntimeSynchronized() const noexcept -> bool;
 
     auto isFullStatePublishPending() const noexcept -> bool;
 
+    void requestFullStatePublish() noexcept
+    {
+        fullStatePublishPending = true;
+    }
     void clearFullStatePublishPending() noexcept;
 };
 

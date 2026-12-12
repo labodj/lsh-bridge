@@ -185,8 +185,10 @@ jobs:
       - name: Install PlatformIO
         run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
 
-      - name: Run native decoder tests
-        run: platformio test -e native_json -e native_msgpack
+      - name: Run native codec and bridge loop tests
+        run:
+          platformio test -e native_json -e native_msgpack -e native_runtime -e
+          native_runtime_msgpack
 
       - name: Validate registry archive and links
         run: |

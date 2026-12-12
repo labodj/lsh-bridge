@@ -53,6 +53,7 @@ public:
     {
         constants::DeserializeExitCode result = constants::DeserializeExitCode::ERR;
         ActuatorStateMask mask{};
+        const DeviceDetailsSnapshot *details = nullptr;  //!< Borrowed for this callback only, after successful validation.
     };
 
     /** @brief Synchronous callback. Both references are valid only for the current frame. */
@@ -142,6 +143,9 @@ private:
 
     [[nodiscard]] auto deserialize() -> constants::DeserializeExitCode;
     void dispatchReceivedMessage();
+    void reportFrameError();
+    bool beginTransmission();
+    bool txIncomplete = false;
     [[nodiscard]] auto canPing() const -> bool;
 
     void updateLastSentTime();

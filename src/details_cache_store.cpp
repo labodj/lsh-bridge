@@ -305,7 +305,8 @@ auto load(DeviceDetailsSnapshot &outDetails) -> bool
  */
 auto save(const DeviceDetailsSnapshot &details) -> bool
 {
-    if (!isValidDeviceName(details.name.c_str()) || details.actuatorIds.size() > constants::virtualDevice::MAX_ACTUATORS ||
+    if (!isValidDeviceName(std::string_view(details.name.data(), details.name.size())) ||
+        details.actuatorIds.size() > constants::virtualDevice::MAX_ACTUATORS ||
         details.buttonIds.size() > constants::virtualDevice::MAX_BUTTONS)
     {
         return false;

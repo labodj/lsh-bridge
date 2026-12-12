@@ -15,9 +15,10 @@ public:
 };
 
 #define SERIAL_8N1 1
+inline unsigned long fakeTick = 0;
 inline unsigned long millis()
 {
-    return 0;
+    return fakeTick;
 }
 
 class HardwareSerial : public Print
@@ -58,3 +59,14 @@ public:
 };
 
 inline HardwareSerial Serial;
+
+#include <string>
+#include <cstdio>
+using String = std::string;
+inline HardwareSerial Serial2;
+inline void yield()
+{}
+inline void utoa(unsigned i, char *out, int)
+{
+    std::sprintf(out, "%u", i);
+}

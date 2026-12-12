@@ -55,11 +55,27 @@ If the controller later reports a different topology:
   replacement
 - the new topology is saved to NVS from the main loop
 - a `topology_changed` diagnostic is queued when possible
-- after the save succeeds, the bridge performs one controlled reboot
+- repeated details, reads, controller BOOT and MQTT reconnects cannot cancel a staged
+  migration or restart its deadline
+- after the save succeeds, the bridge requests one controlled reboot
 - on the next boot, MQTT topics and Homie nodes are rebuilt from the new topology
 
-This keeps the controller authoritative while avoiding long blocking work inside serial
-callbacks.
+The first accepted change is persisted. The next boot queries the controller again
+before accepting writes, so a newer topology is checked against that saved model.
+
+### Recovering a missing state
+
+A device can answer PING while an earlier state update was lost. After 60 seconds
+without a valid STATE, the bridge requests one snapshot. A missing reply for one
+bootstrap interval suspends writes until a fresh snapshot arrives. An undecodable frame
+also triggers recovery. Each frame must contain one complete object, with only
+whitespace permitted after JSON.
+
+Reading the state preserves accepted actuator writes. A pending publication can satisfy
+that read. Duplicate snapshots do not restart the publication delay. Continuous changes
+are published after at most four settle windows (160 ms by default) while connected. If
+a publication fails, the bridge retries only the missing destinations once per bootstrap
+interval, using the latest state.
 
 ## Actuator Command Coalescing
 
@@ -108,6 +124,8 @@ Queue behavior:
 - queue capacity defaults to `8` complete MQTT frames
 - `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY` controls that capacity
 - valid fragments are reassembled in one fixed-size buffer before enqueueing
+- a SET belongs to the controller session active at its first fragment. It is rejected
+  if that session was unsynchronized or ended before processing
 - retained commands are ignored
 - queue overflow drops the new command instead of blocking the callback
 - `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP` controls the idle-UART drain budget
@@ -207,7 +225,8 @@ state, so reconnects and real state changes still trigger a full republish.
 
 The `controller_connected` field becomes `true` only after the bridge has decoded at
 least one valid controller frame in the current boot session and that frame is inside
-the configured liveness timeout.
+the configured liveness timeout. Unknown payloads can still be forwarded as events. Only
+validated controller messages refresh the timeout.
 
 ## Homie Setup Mode and `HOMIE_RESET`
 
@@ -247,12 +266,19 @@ not publish MQTT while already inside the MQTT client's message callback.
 
 Diagnostic kinds currently emitted:
 
+- `stale_command_dropped`
 - `actuator_command_storm_dropped`
 - `mqtt_queue_overflow`
 - `mqtt_command_rejected`
 - `homie_command_rejected`
 - `topology_changed`
 - `last_reset_phase`
+
+### `stale_command_dropped`
+
+The `count` field reports SET commands rejected because their original controller
+session was unavailable or had already ended. A service-topic request remains
+independent of this check.
 
 ### `actuator_command_storm_dropped`
 

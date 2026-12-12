@@ -39,6 +39,11 @@ namespace lsh::bridge::runtime
 void clearPendingRuntimeState(ControllerSerialLink &controllerSerialLink, RuntimeHotState &runtimeState)
 {
     controllerSerialLink.clearPendingActuatorBatch();
+    runtimeState.refreshRequested = false;
+    runtimeState.awaitingRefresh = false;
+    runtimeState.publishRetryPending = false;
+    runtimeState.lshStateDelivered = false;
+    runtimeState.mqttMirrorFreshThisSession = false;
     runtimeState.isAuthoritativeStateDirty = false;
     runtimeState.canServeCachedStateRequests = false;
 }
@@ -69,10 +74,17 @@ void scheduleBootstrapRequestNow(RuntimeHotState &runtimeState)
  */
 void enterWaitingForDetails(ControllerSerialLink &controllerSerialLink, VirtualDevice &virtualDevice, RuntimeHotState &runtimeState)
 {
+    if (runtimeState.migrating())
+    {
+        return;
+    }
     clearPendingRuntimeState(controllerSerialLink, runtimeState);
     virtualDevice.invalidateRuntimeModel();
-    runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_DETAILS;
-    scheduleBootstrapRequestNow(runtimeState);
+    if (runtimeState.bootstrapPhase != BootstrapPhase::WAITING_FOR_DETAILS)
+    {
+        runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_DETAILS;
+        scheduleBootstrapRequestNow(runtimeState);
+    }
 }
 
 /**
@@ -87,10 +99,17 @@ void enterWaitingForDetails(ControllerSerialLink &controllerSerialLink, VirtualD
  */
 void enterWaitingForState(ControllerSerialLink &controllerSerialLink, VirtualDevice &virtualDevice, RuntimeHotState &runtimeState)
 {
+    if (runtimeState.migrating())
+    {
+        return;
+    }
     clearPendingRuntimeState(controllerSerialLink, runtimeState);
     virtualDevice.invalidateRuntimeModel();
-    runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_STATE;
-    scheduleBootstrapRequestNow(runtimeState);
+    if (runtimeState.bootstrapPhase != BootstrapPhase::WAITING_FOR_STATE)
+    {
+        runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_STATE;
+        scheduleBootstrapRequestNow(runtimeState);
+    }
 }
 
 void handleControllerStateMessage(ControllerSerialLink &controllerSerialLink,
@@ -108,16 +127,26 @@ void handleControllerStateMessage(ControllerSerialLink &controllerSerialLink,
 
     if (state.result == DeserializeExitCode::OK_STATE)
     {
+        const auto now = timeKeeper::getTime();
+        const bool changed = !virtualDevice.isRuntimeSynchronized() || virtualDevice.getStateBits() != state.mask;
+        const bool replyNeeded = runtimeState.refreshRequested;
+        runtimeState.lastStateReceivedMs = now;
+        runtimeState.refreshRequested = false;
+        runtimeState.awaitingRefresh = false;
         virtualDevice.applyAuthoritativeState(state.mask);
         controllerSerialLink.reconcileDesiredActuatorStatesFromAuthoritative();
         runtimeState.bootstrapPhase = BootstrapPhase::SYNCED;
-        if (virtualDevice.isFullStatePublishPending() || virtualDevice.hasDirtyActuators())
+        if (changed || replyNeeded)
         {
-            // Restart the settle window so a burst of controller updates shares one MQTT/Homie refresh.
+            if (!runtimeState.isAuthoritativeStateDirty)
+            {
+                runtimeState.firstDirtyMs = now;
+            }
+            runtimeState.lshStateDelivered = false;
             runtimeState.isAuthoritativeStateDirty = true;
             runtimeState.canServeCachedStateRequests = false;
             runtimeState.mqttMirrorFreshThisSession = false;
-            runtimeState.lastAuthoritativeStateUpdateMs = timeKeeper::getTime();
+            runtimeState.lastAuthoritativeStateUpdateMs = now;
         }
         else if (!runtimeState.isAuthoritativeStateDirty)
         {
@@ -159,6 +188,10 @@ void stageTopologyMigration(ControllerSerialLink &controllerSerialLink,
                             DeviceDetailsSnapshot &pendingTopologyDetails,
                             const DeviceDetailsSnapshot &details)
 {
+    if (runtimeState.migrating())
+    {
+        return;
+    }
     clearPendingRuntimeState(controllerSerialLink, runtimeState);
     virtualDevice.invalidateRuntimeModel();
     pendingTopologyDetails = details;
@@ -168,19 +201,35 @@ void stageTopologyMigration(ControllerSerialLink &controllerSerialLink,
 }
 
 /**
- * @brief Mark the runtime model stale and request one authoritative state refresh.
- * @details This is a convenience wrapper around `enterWaitingForState()` for
- *          call sites that care about intent more than the exact phase name.
+ * @brief Request a read without discarding writes accepted in the same session.
+ * @details During bootstrap the existing paced request already fetches a fresh state.
  *
  * @param controllerSerialLink controller link that owns the pending actuator batch.
- * @param virtualDevice in-memory controller model that must forget its runtime state.
+ * @param virtualDevice in-memory controller model whose validity determines how to refresh the state.
  * @param runtimeState hot bridge-side runtime flags and timestamps to update.
  */
 void requestAuthoritativeStateRefresh(ControllerSerialLink &controllerSerialLink,
                                       VirtualDevice &virtualDevice,
                                       RuntimeHotState &runtimeState)
 {
-    enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
+    if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED && virtualDevice.isRuntimeSynchronized())
+    {
+        // A pending publication already contains the latest authoritative state.
+        // If only Homie was missing, serve the LSH reader on the next attempt.
+        if (runtimeState.isAuthoritativeStateDirty)
+        {
+            runtimeState.lshStateDelivered = false;
+        }
+        else
+        {
+            runtimeState.refreshRequested = true;
+        }
+        runtimeState.canServeCachedStateRequests = false;
+    }
+    else if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
+    {
+        enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
+    }
 }
 
 /**
@@ -231,7 +280,7 @@ void refreshControllerConnectivity(bool isConnectedNow,
 
     if (!virtualDevice.isRuntimeSynchronized())
     {
-        requestAuthoritativeStateRefresh(controllerSerialLink, virtualDevice, runtimeState);
+        enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
     }
 }
 

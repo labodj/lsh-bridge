@@ -73,8 +73,9 @@ struct QueuedMqttCommand
     MqttCommandSource source = MqttCommandSource::Device;     //!< Topic family that produced this command.
     std::uint16_t length = 0U;                                //!< Number of valid bytes currently stored in `payload`.
     MqttCommandSlotState state = MqttCommandSlotState::Free;  //!< Internal slot lifecycle, ignored for stack-local command copies.
-    std::uint16_t generation = 0U;  //!< Queue generation that reserved this slot, used to reject stale commits after clear().
-    std::uint16_t sequence = 0U;    //!< Reservation order, used to preserve command ordering while copies happen outside the lock.
+    std::uint16_t generation = 0U;         //!< Queue generation that reserved this slot, used to reject stale commits after clear().
+    std::uint32_t controllerSession = 0U;  //!< Captured at the first fragment, before concurrent serial processing.
+    std::uint16_t sequence = 0U;           //!< Reservation order, used to preserve command ordering while copies happen outside the lock.
     // Intentionally not zero-initialized for stack locals: dequeue() writes only
     // `length` live bytes, and parsers receive that exact length. This avoids a
     // full command-buffer memset before every queued MQTT command is processed.
@@ -112,7 +113,8 @@ private:
     std::uint16_t rejectedUnsupportedForwardCommandCount = 0U;  //!< Aggregated number of unsupported forward drops.
 
 public:
-    [[nodiscard]] auto enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength) -> bool;
+    [[nodiscard]] auto
+    enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength, std::uint32_t controllerSession = 0U) -> bool;
     [[nodiscard]] auto dequeue(QueuedMqttCommand &outCommand) -> bool;
     void clear();
     void recordDroppedCommand(MqttCommandSource source);

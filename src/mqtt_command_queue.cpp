@@ -64,7 +64,8 @@ namespace
  * @return true if the command has been copied into the queue.
  * @return false if the payload is invalid or the queue is full.
  */
-auto MqttCommandQueue::enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength) -> bool
+auto MqttCommandQueue::enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength, std::uint32_t controllerSession)
+    -> bool
 {
     if (payload == nullptr || payloadLength == 0U || payloadLength > constants::controllerSerial::MQTT_COMMAND_MESSAGE_MAX_SIZE)
     {
@@ -88,6 +89,7 @@ auto MqttCommandQueue::enqueue(MqttCommandSource source, const char *payload, st
                 reservedGeneration = this->queueGeneration;
                 slot.state = MqttCommandSlotState::Writing;
                 slot.generation = reservedGeneration;
+                slot.controllerSession = controllerSession;
                 slot.sequence = this->nextSequence;
                 slot.length = 0U;
                 ++this->nextSequence;
@@ -186,6 +188,7 @@ auto MqttCommandQueue::dequeue(QueuedMqttCommand &outCommand) -> bool
         return false;
     }
 
+    outCommand.controllerSession = this->queue[reservedIndex].controllerSession;
     outCommand.source = reservedSource;
     outCommand.length = reservedLength;
     std::memcpy(outCommand.payload, this->queue[reservedIndex].payload, reservedLength);

@@ -145,6 +145,7 @@ immediately look like a disconnected controller.
 | `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS`       | `500U`                                 | Delay between repeated `REQUEST_DETAILS` and `REQUEST_STATE` requests          |
 | `CONFIG_TOPOLOGY_SAVE_RETRY_INTERVAL_MS`     | `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS` | Delay between repeated NVS save attempts during topology migration             |
 | `CONFIG_TOPOLOGY_REBOOT_GRACE_MS`            | `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS` | Grace window before rebooting after a successful topology save                 |
+| `CONFIG_STATE_RECONCILE_INTERVAL_MS`         | `60000U`                               | Request a fresh snapshot after this long without STATE, even if PINGs continue |
 | `CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS`    | `40U`                                  | Quiet window before received authoritative state is mirrored to MQTT and Homie |
 | `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY`         | `8U`                                   | Complete MQTT frames buffered while the serial side is busy                    |
 | `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP`          | `8U`                                   | Queued MQTT commands drained in one loop iteration while the UART is idle      |
@@ -295,6 +296,7 @@ build_flags =
     -D CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS=10200U
     ; -D CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS=500U
     ; -D CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS=40U
+    ; -D CONFIG_STATE_RECONCILE_INTERVAL_MS=60000U
     ; -D CONFIG_MQTT_COMMAND_QUEUE_CAPACITY=8U
     ; -D CONFIG_MQTT_MAX_COMMANDS_PER_LOOP=8U
     ; -D CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS=50U

@@ -94,8 +94,15 @@ auto sendJson(const JsonDocument &jsonDoc, const char *const topic, bool retain,
         return false;
     }
 
-    char buffer[MQTT_PUBLISH_MESSAGE_MAX_SIZE];
-    lsh::bridge::communication::FixedBufferWriter bufferWriter(buffer, MQTT_PUBLISH_MESSAGE_MAX_SIZE);
+    // Even a transport-only device sends service replies and diagnostics.
+    // Six saturated rejection counters take 285 JSON bytes or 249 MsgPack bytes.
+#ifdef CONFIG_MSG_PACK_MQTT
+    constexpr size_t diagnosticCapacity = 249U;
+#else
+    constexpr size_t diagnosticCapacity = 285U;
+#endif
+    char buffer[MQTT_PUBLISH_MESSAGE_MAX_SIZE > diagnosticCapacity ? MQTT_PUBLISH_MESSAGE_MAX_SIZE : diagnosticCapacity];
+    lsh::bridge::communication::FixedBufferWriter bufferWriter(buffer, sizeof(buffer));
 #ifdef CONFIG_MSG_PACK_MQTT
     const size_t size = serializeMsgPack(jsonDoc, bufferWriter);
 #else

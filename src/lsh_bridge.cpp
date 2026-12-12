@@ -459,6 +459,22 @@ public:
     MqttCommandQueue mqttCommandQueue{};
     MqttCommandAssembler<constants::controllerSerial::MQTT_COMMAND_MESSAGE_MAX_SIZE> mqttCommandAssembler{};
     std::atomic<bool> mqttAssemblyResetPending{false};
+    // Only the loop changes the session. Odd generations accept writes.
+    std::atomic<std::uint32_t> writeSession{0U};
+    std::uint32_t assemblingSession = 0U;  //!< Owned by the MQTT callback.
+    std::uint16_t staleWrites = 0U;
+    bool topologySaveAttempted = false;
+    bool topologyRebootRequested = false;
+
+    void updateWriteSession()
+    {
+        const auto previous = writeSession.load();
+        const bool writable = virtualDevice.isRuntimeSynchronized() && controllerSerialLink.isConnected();
+        if (writable != ((previous & 1U) != 0U))
+        {
+            writeSession.store(previous + 1U);
+        }
+    }
     BridgeOptions options{};
     etl::vector<LSHNode, constants::virtualDevice::ACTUATOR_CONTAINER_CAPACITY> homieNodes{};
     DeviceDetailsSnapshot pendingTopologyDetails{};  //!< Validated topology waiting to be persisted before a controlled reboot.
@@ -716,6 +732,10 @@ public:
      */
     [[nodiscard]] auto softResyncMqttPeer() -> bool
     {
+        if (runtimeState.migrating())
+        {
+            return false;
+        }
         if (!virtualDevice.hasCachedDetails())
         {
             runtimeState.canServeCachedStateRequests = false;
@@ -735,27 +755,17 @@ public:
         const bool controllerStateUsable = virtualDevice.isRuntimeSynchronized() && controllerSerialLink.isConnected();
         if (controllerStateUsable)
         {
-            if (!publishAuthoritativeLshState())
-            {
-                runtimeState.canServeCachedStateRequests = false;
-                mqttResyncPending = true;
-                return false;
-            }
-
-            const bool homiePublished = publishAllHomieNodeStates();
-            runtimeState.canServeCachedStateRequests = homiePublished;
-            mqttResyncPending = !homiePublished;
-            if (homiePublished)
-            {
-                if (virtualDevice.isFullStatePublishPending())
-                {
-                    virtualDevice.clearFullStatePublishPending();
-                }
-                virtualDevice.clearDirtyActuators();
-                runtimeState.isAuthoritativeStateDirty = false;
-                runtimeState.mqttMirrorFreshThisSession = true;
-            }
-            return homiePublished;
+            // The common publication path remembers which destinations accepted
+            // this snapshot. Retrying one node must not replay all other topics.
+            const auto now = timeKeeper::getTime();
+            runtimeState.lshStateDelivered = false;
+            runtimeState.publishRetryPending = false;
+            runtimeState.isAuthoritativeStateDirty = true;
+            runtimeState.firstDirtyMs = now;
+            runtimeState.lastAuthoritativeStateUpdateMs = now - constants::runtime::STATE_PUBLISH_SETTLE_INTERVAL_MS;
+            runtimeState.canServeCachedStateRequests = false;
+            virtualDevice.requestFullStatePublish();
+            return true;
         }
 
         runtimeState.canServeCachedStateRequests = false;
@@ -784,7 +794,7 @@ public:
      */
     void processPendingMqttResync()
     {
-        if (!mqttResyncPending || !Homie.isConnected())
+        if (!mqttResyncPending || !Homie.isConnected() || runtimeState.migrating())
         {
             return;
         }
@@ -824,6 +834,7 @@ public:
      */
     void clearPendingBridgeDiagnostics()
     {
+        staleWrites = 0U;
         runtime::clearPendingBridgeDiagnostics(controllerSerialLink, mqttCommandQueue);
     }
 
@@ -835,8 +846,24 @@ public:
      */
     void publishPendingBridgeDiagnostics()
     {
-        runtime::publishPendingBridgeDiagnostics(controllerSerialLink, mqttCommandQueue, Homie.isConnected(), hasBridgeTopic(),
-                                                 MqttTopicsBuilder::mqttOutBridgeTopic.c_str());
+        const bool ready = Homie.isConnected() && hasBridgeTopic();
+        if (!ready)
+        {
+            return;
+        }
+        const auto *topic = MqttTopicsBuilder::mqttOutBridgeTopic.c_str();
+        runtime::publishPendingBridgeDiagnostics(controllerSerialLink, mqttCommandQueue, true, true, topic);
+        if (staleWrites != 0U)
+        {
+            StaticJsonDocument<JSON_OBJECT_SIZE(3)> doc;
+            doc["event"] = "diagnostic";
+            doc["kind"] = "stale_command_dropped";
+            doc["count"] = staleWrites;
+            if (MqttPublisher::sendJson(doc, topic, false, constants::mqtt::MQTT_QOS_BRIDGE))
+            {
+                staleWrites = 0U;
+            }
+        }
     }
 
     [[nodiscard]] auto publishBridgeBreadcrumbDiagnostic() -> bool
@@ -937,13 +964,25 @@ public:
             return;
         }
 
-        if (runtimeState.bootstrapPhase != BootstrapPhase::WAITING_FOR_DETAILS &&
-            runtimeState.bootstrapPhase != BootstrapPhase::WAITING_FOR_STATE)
-        {
-            return;
-        }
-
         const auto now = timeKeeper::getTime();
+        if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
+        {
+            if (runtimeState.awaitingRefresh)
+            {
+                if (now - runtimeState.lastBootstrapRequestMs < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
+                {
+                    return;
+                }
+                // A missing reply, unlike the read request itself, is a loss of sync.
+                enterWaitingForState();
+                updateWriteSession();
+            }
+            else if (!runtimeState.refreshRequested &&
+                     now - runtimeState.lastStateReceivedMs < constants::runtime::STATE_RECONCILE_INTERVAL_MS)
+            {
+                return;
+            }
+        }
         if (!runtimeState.bootstrapRequestDue &&
             (now - runtimeState.lastBootstrapRequestMs) < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
         {
@@ -953,13 +992,12 @@ public:
         const auto requestType = runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS
                                      ? constants::payloads::StaticType::ASK_DETAILS
                                      : constants::payloads::StaticType::ASK_STATE;
-        if (!controllerSerialLink.sendJson(requestType))
-        {
-            return;
-        }
-
         runtimeState.lastBootstrapRequestMs = now;
         runtimeState.bootstrapRequestDue = false;
+        if (controllerSerialLink.sendJson(requestType) && runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
+        {
+            runtimeState.awaitingRefresh = true;
+        }
     }
 
     /**
@@ -976,7 +1014,7 @@ public:
      */
     void processPendingTopologyMigration()
     {
-        if (runtimeState.bootstrapPhase != BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
+        if (!runtimeState.migrating() || topologyRebootRequested)
         {
             return;
         }
@@ -991,22 +1029,22 @@ public:
             }
 
             const bool diagnosticGraceElapsed =
-                topologyDiagnosticAcceptedMs != 0U && (now - topologyDiagnosticAcceptedMs) >= kTopologyChangedDiagnosticGraceMs;
-            const bool hardDeadlineElapsed =
-                topologyRebootPendingSinceMs != 0U && (now - topologyRebootPendingSinceMs) >= constants::runtime::TOPOLOGY_REBOOT_GRACE_MS;
+                !topologyChangedDiagnosticPending && (now - topologyDiagnosticAcceptedMs) >= kTopologyChangedDiagnosticGraceMs;
+            const bool hardDeadlineElapsed = (now - topologyRebootPendingSinceMs) >= constants::runtime::TOPOLOGY_REBOOT_GRACE_MS;
             if (diagnosticGraceElapsed || hardDeadlineElapsed)
             {
+                topologyRebootRequested = true;
                 Homie.reboot();
             }
             return;
         }
 
-        if (runtimeState.lastTopologySaveAttemptMs != 0U &&
-            (now - runtimeState.lastTopologySaveAttemptMs) < constants::runtime::TOPOLOGY_SAVE_RETRY_INTERVAL_MS)
+        if (topologySaveAttempted && (now - runtimeState.lastTopologySaveAttemptMs) < constants::runtime::TOPOLOGY_SAVE_RETRY_INTERVAL_MS)
         {
             return;
         }
 
+        topologySaveAttempted = true;
         runtimeState.lastTopologySaveAttemptMs = now;
         if (!DetailsCacheStore::save(pendingTopologyDetails))
         {
@@ -1082,17 +1120,12 @@ public:
 
     [[nodiscard]] auto publishAllHomieNodeStates() -> bool
     {
-        bool allPublished = true;
-        for (const auto &node : homieNodes)
+        for (std::uint8_t index = 0U; index < virtualDevice.getTotalActuators(); ++index)
         {
-            if (!node.sendState())
-            {
-                allPublished = false;
-            }
-            yield();
+            virtualDevice.markActuatorDirty(index);
         }
-
-        return allPublished;
+        virtualDevice.clearFullStatePublishPending();
+        return publishChangedHomieNodeStates();
     }
 
     [[nodiscard]] auto publishChangedHomieNodeStates() -> bool
@@ -1106,6 +1139,10 @@ public:
                 if (!homieNodes[actuatorIndex].sendState())
                 {
                     allPublished = false;
+                }
+                else
+                {
+                    virtualDevice.clearActuatorDirty(actuatorIndex);
                 }
                 yield();
             }
@@ -1125,57 +1162,38 @@ public:
             return;
         }
 
-        const bool fullStatePublishPending = virtualDevice.isFullStatePublishPending();
-        if (!fullStatePublishPending && !virtualDevice.hasDirtyActuators())
-        {
-            runtimeState.isAuthoritativeStateDirty = false;
-            runtimeState.canServeCachedStateRequests = true;
-            return;
-        }
-
-        if (!Homie.isConnected())
+        if (!Homie.isConnected() || mqttResyncPending || !virtualDevice.isRuntimeSynchronized())
         {
             return;
         }
-
         const auto now = timeKeeper::getTime();
-        if ((now - runtimeState.lastAuthoritativeStateUpdateMs) < constants::runtime::STATE_PUBLISH_SETTLE_INTERVAL_MS)
+        constexpr auto settle = constants::runtime::STATE_PUBLISH_SETTLE_INTERVAL_MS;
+        if (now - runtimeState.lastAuthoritativeStateUpdateMs < settle && now - runtimeState.firstDirtyMs < 4U * settle)
         {
             return;
         }
-
-        if (!publishAuthoritativeLshState())
+        if (runtimeState.publishRetryPending && now - runtimeState.lastPublishAttemptMs < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
         {
             return;
         }
-
-        bool homiePublished = false;
-        if (fullStatePublishPending)
+        runtimeState.lastPublishAttemptMs = now;
+        runtimeState.publishRetryPending = true;
+        if (!runtimeState.lshStateDelivered)
         {
-            // Right after bootstrap or re-sync every node must publish once so Homie
-            // definitely matches the fresh authoritative snapshot.
-            homiePublished = publishAllHomieNodeStates();
+            if (!publishAuthoritativeLshState())
+            {
+                return;
+            }
+            runtimeState.lshStateDelivered = true;
         }
-        else
+        const bool sent = virtualDevice.isFullStatePublishPending() ? publishAllHomieNodeStates() : publishChangedHomieNodeStates();
+        if (!sent)
         {
-            // Normal steady state: only the actuators touched by the latest
-            // authoritative frame need to be mirrored back to Homie.
-            homiePublished = publishChangedHomieNodeStates();
-        }
-
-        if (!homiePublished)
-        {
-            DPL("Keeping authoritative state dirty because at least one Homie publish was not accepted.");
             return;
         }
-
-        if (fullStatePublishPending)
-        {
-            virtualDevice.clearFullStatePublishPending();
-        }
-        virtualDevice.clearDirtyActuators();
+        runtimeState.publishRetryPending = false;
         runtimeState.isAuthoritativeStateDirty = false;
-        runtimeState.canServeCachedStateRequests = true;
+        runtimeState.canServeCachedStateRequests = !runtimeState.awaitingRefresh && !runtimeState.refreshRequested;
         runtimeState.mqttMirrorFreshThisSession = true;
     }
 
@@ -1200,16 +1218,15 @@ public:
      *          it saves the first validated topology and reboots once so the
      *          steady-state runtime always starts from one coherent cached model.
      */
-    void handleControllerDetailsMessage()
+    void handleControllerDetailsMessage(const DeviceDetailsSnapshot *receivedDetails)
     {
-        DeviceDetailsSnapshot receivedDetails{};
-        if (controllerSerialLink.parseDetailsFromReceived(receivedDetails) != DeserializeExitCode::OK_DETAILS)
+        if (receivedDetails == nullptr)
         {
             enterWaitingForDetails();
             return;
         }
 
-        if (virtualDevice.matchesDetails(receivedDetails))
+        if (virtualDevice.matchesDetails(*receivedDetails))
         {
             runtimeState.hasPendingTopologySave = false;
             pendingTopologyDetails.clear();
@@ -1217,7 +1234,7 @@ public:
             return;
         }
 
-        stageTopologyMigration(receivedDetails);
+        stageTopologyMigration(*receivedDetails);
     }
 
     /**
@@ -1236,12 +1253,10 @@ public:
                                        const JsonDocument &messageDocument,
                                        const ControllerSerialLink::ReceivedState &state)
     {
-        const bool isControllerEvent = code == DeserializeExitCode::OK_NETWORK_CLICK_REQUEST ||
-                                       code == DeserializeExitCode::OK_NETWORK_CLICK_CONFIRM ||
-                                       code == DeserializeExitCode::OK_OTHER_PAYLOAD;
-        if (isControllerEvent && runtimeState.bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
+        // Once staged, the first validated topology owns the reboot. Further
+        // changes will be read during the next boot, before accepting writes.
+        if (runtimeState.migrating())
         {
-            DPL("Dropping controller event while the cached MQTT topology is pending replacement.");
             return;
         }
 
@@ -1256,7 +1271,15 @@ public:
             break;
 
         case DeserializeExitCode::OK_DETAILS:
-            handleControllerDetailsMessage();
+            handleControllerDetailsMessage(state.details);
+            break;
+        case DeserializeExitCode::ERR_JSON_ERROR:
+            // We cannot identify a lost snapshot. Recover through the same
+            // bounded request path, without restarting an existing recovery.
+            if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
+            {
+                enterWaitingForState();
+            }
             break;
 
         case DeserializeExitCode::OK_NETWORK_CLICK_REQUEST:
@@ -1604,6 +1627,10 @@ public:
     {
         using namespace lsh::bridge::protocol;
 
+        if (runtimeState.migrating())
+        {
+            return;
+        }
         switch (command)
         {
         case Command::SYSTEM_RESET:
@@ -1645,14 +1672,7 @@ public:
             // backed snapshot from the current session. Otherwise ask the controller.
             if (!tryServeCachedStateRequest() && controllerSerialLink.isConnected())
             {
-                if (!virtualDevice.hasCachedDetails() || runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS)
-                {
-                    enterWaitingForDetails();
-                }
-                else
-                {
-                    requestAuthoritativeStateRefresh();
-                }
+                requestAuthoritativeStateRefresh();
             }
             return;
 
@@ -1721,6 +1741,10 @@ public:
     void processServiceTopicCommand(lsh::bridge::protocol::Command command)
     {
         using namespace lsh::bridge::protocol;
+        if (runtimeState.migrating() && command != Command::PING_)
+        {
+            return;
+        }
 
         switch (command)
         {
@@ -1767,8 +1791,9 @@ public:
      * @param source topic family from which the payload originally arrived.
      * @param payload raw MQTT payload bytes.
      * @param payloadLength number of bytes available at `payload`.
+     * @param session controller session observed at the first fragment.
      */
-    void processInboundMqttCommand(MqttCommandSource source, const char *payload, std::size_t payloadLength)
+    void processInboundMqttCommand(MqttCommandSource source, const char *payload, std::size_t payloadLength, std::uint32_t session)
     {
         using namespace lsh::bridge::protocol;
 
@@ -1790,6 +1815,18 @@ public:
             return;
         }
 
+        // A read may cross a controller restart. An old write must never do so.
+        if (command == Command::SET_STATE || command == Command::SET_SINGLE_ACTUATOR)
+        {
+            if ((session & 1U) == 0U || session != writeSession.load())
+            {
+                if (staleWrites != UINT16_MAX)
+                {
+                    ++staleWrites;
+                }
+                return;
+            }
+        }
         processDeviceTopicCommand(command, payload, payloadLength, shallowDecoded ? &decodedCommand : nullptr);
     }
 
@@ -1819,7 +1856,8 @@ public:
             // The queue stores raw bytes, but once the frame is dequeued it is safe
             // to reinterpret them as `const char*`: both the lightweight command-id
             // decode and any later full parse only read the contiguous payload bytes.
-            processInboundMqttCommand(queuedCommand.source, reinterpret_cast<const char *>(queuedCommand.payload), queuedCommand.length);
+            processInboundMqttCommand(queuedCommand.source, reinterpret_cast<const char *>(queuedCommand.payload), queuedCommand.length,
+                                      queuedCommand.controllerSession);
             ++processedCommands;
 
             if (serial->available())
@@ -1851,6 +1889,7 @@ public:
         if (mqttAssemblyResetPending.exchange(false) || index == 0U)
         {
             mqttCommandAssembler.reset();
+            assemblingSession = writeSession.load();
         }
 
         if (std::strcmp(topic, MqttTopicsBuilder::mqttInTopic.c_str()) == 0)
@@ -1911,7 +1950,7 @@ public:
             return;
         }
 
-        if (!mqttCommandQueue.enqueue(source, mqttCommandAssembler.data(), total))
+        if (!mqttCommandQueue.enqueue(source, mqttCommandAssembler.data(), total, assemblingSession))
         {
             mqttCommandQueue.recordDroppedCommand(source);
             DPL("Dropping MQTT command because the inbound bridge queue is full. "
@@ -2040,11 +2079,12 @@ void LSHBridge::loop()
         yield();
     }
 
-    recordBridgeLoopPhase(BridgeLoopPhase::MqttQueue);
-    impl.processQueuedMqttCommands();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::ControllerConnectivity);
     impl.refreshControllerConnectivity();
+    impl.updateWriteSession();
+    yield();
+    recordBridgeLoopPhase(BridgeLoopPhase::MqttQueue);
+    impl.processQueuedMqttCommands();
     yield();
     recordBridgeLoopPhase(BridgeLoopPhase::MqttResync);
     impl.processPendingMqttResync();

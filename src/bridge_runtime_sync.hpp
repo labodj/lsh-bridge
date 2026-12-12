@@ -46,7 +46,19 @@ enum class BootstrapPhase : std::uint8_t
 struct RuntimeHotState
 {
     BootstrapPhase bootstrapPhase = BootstrapPhase::WAITING_FOR_DETAILS;  //!< Current high-level controller sync phase.
-    bool bootstrapRequestDue = true;                                      //!< True when the next bootstrap request may be sent immediately.
+    [[nodiscard]] bool migrating() const noexcept
+    {
+        return bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT;
+    }
+
+    bool bootstrapRequestDue = true;  //!< True when the next bootstrap request may be sent immediately.
+    bool refreshRequested = false;    //!< A read must never invalidate a pending write.
+    bool awaitingRefresh = false;
+    bool lshStateDelivered = false;
+    bool publishRetryPending = false;
+    std::uint32_t lastStateReceivedMs = 0U;
+    std::uint32_t firstDirtyMs = 0U;
+    std::uint32_t lastPublishAttemptMs = 0U;
     bool hasPendingTopologySave = false;        //!< True while a changed topology still has to be persisted to NVS.
     bool isAuthoritativeStateDirty = false;     //!< True after fresh controller state arrived but is not yet mirrored to MQTT/Homie.
     bool canServeCachedStateRequests = false;   //!< True only after this MQTT session has already seen one fresh controller-backed state.
@@ -93,7 +105,7 @@ void stageTopologyMigration(ControllerSerialLink &controllerSerialLink,
                             const DeviceDetailsSnapshot &details);
 
 /**
- * @brief Mark the runtime model stale and request one authoritative state refresh.
+ * @brief Schedule a non-destructive read for an already synchronized controller.
  */
 void requestAuthoritativeStateRefresh(ControllerSerialLink &controllerSerialLink,
                                       VirtualDevice &virtualDevice,
