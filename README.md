@@ -87,7 +87,7 @@ Install from the PlatformIO Registry:
 lib_deps =
     ESP32Async/AsyncTCP@^3.5.0
     labodj/homie-v5@4.1.6
-    labodj/lsh-bridge@^1.9.7
+    labodj/lsh-bridge@^1.9.8
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
