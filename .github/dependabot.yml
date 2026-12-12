@@ -7,3 +7,12 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: monthly
+    allow:
+      - dependency-type: development
+    groups:
+      development:
+        update-types: ["minor", "patch"]

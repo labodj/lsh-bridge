@@ -20,6 +20,7 @@ env:
 jobs:
   quality:
     outputs:
+      docs-only: ${{ steps.changes.outputs.docs-only }}
       toolchain-key: ${{ steps.platform.outputs.cache-key }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -27,6 +28,30 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Identify documentation changes
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          # A new branch, a missing object or a failed diff must keep full coverage.
+          docs=false
+          range=
+          if [[ $GITHUB_EVENT_NAME == pull_request && -n "$PR_HEAD" ]]; then
+            range="$BASE...$PR_HEAD"
+          elif [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/* ]]; then
+            range="$BASE..$GITHUB_SHA"
+          fi
+          if [[ -n "$BASE" && -n "$range" ]] &&
+             git diff --no-renames --quiet "$range" -- . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' &&
+             changed=$(git diff --no-renames --name-only "$range" -- .) && [[ -n "$changed" ]]; then
+            docs=true
+          fi
+          echo "docs-only=$docs" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -40,7 +65,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install uv
-        run: python3 -m pip install uv==0.13.13
+        run: python3 -m pip install uv==0.13.15
 
       - name: Cache uv
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -68,19 +93,18 @@ jobs:
         run: python3 tools/update_lsh_protocol.py --check
 
       - name: Identify the stable PlatformIO toolchain for the cache
+        if: steps.changes.outputs.docs-only != 'true'
         id: platform
         env:
           GH_TOKEN: ${{ github.token }}
-          CONFIG_HASH:
-            ${{ hashFiles('library.json', 'examples/basic-homie-bridge/platformio.ini')
-            }}
         run: |
           digest=$(gh api repos/pioarduino/platform-espressif32/releases/tags/stable --jq '.assets[] | select(.name == "platform-espressif32.zip") | .digest')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          echo "cache-key=$RUNNER_OS-$RUNNER_ARCH-pio$PLATFORMIO_VERSION-${digest#sha256:}-$CONFIG_HASH" >> "$GITHUB_OUTPUT"
+          echo "cache-key=$RUNNER_OS-$RUNNER_ARCH-pio$PLATFORMIO_VERSION-${digest#sha256:}" >> "$GITHUB_OUTPUT"
           echo "pioarduino stable: $digest" >> "$GITHUB_STEP_SUMMARY"
 
   build-public-example:
+    if: needs.quality.outputs.docs-only != 'true'
     needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -110,7 +134,6 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
           key: ${{ needs.quality.outputs.toolchain-key }}
@@ -125,16 +148,13 @@ jobs:
           python3 .github/scripts/prepare_example.py "$example" "$GITHUB_WORKSPACE"
           platformio run -d "$example" -e "${{ matrix.env }}"
 
-      - name: Run native decoder tests
-        if: matrix.env == 'release'
-        run: platformio test -e native_json -e native_msgpack
+          python3 .github/scripts/report_firmware_dependencies.py "$example/.pio/libdeps/${{ matrix.env }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save PlatformIO packages once per toolchain
         if: matrix.env == 'release' && steps.pio-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
           key: ${{ steps.pio-cache.outputs.cache-primary-key }}
@@ -154,10 +174,10 @@ jobs:
           python-version: "3.12"
 
       - name: Restore PlatformIO packages
+        if: needs.quality.outputs.docs-only != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            ~/.platformio/.cache
             ~/.platformio/packages
             ~/.platformio/platforms
           key: ${{ needs.quality.outputs.toolchain-key }}
@@ -165,19 +185,27 @@ jobs:
       - name: Install PlatformIO
         run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
 
-      - name: Pack library and build a registry-style consumer
+      - name: Run native decoder tests
+        run: platformio test -e native_json -e native_msgpack
+
+      - name: Validate registry archive and links
         run: |
           set -eu
           package_path="$RUNNER_TEMP/lsh-bridge.tar.gz"
-          smoke_dir=$(mktemp -d)
-          trap 'rm -rf "$smoke_dir"' EXIT
 
           platformio pkg pack --output "$package_path"
           python3 -m unittest discover -s .github/scripts
           python3 .github/scripts/check_registry_package.py "$package_path"
 
+      - name: Compile registry consumer
+        if: needs.quality.outputs.docs-only != 'true'
+        run: |
+          package_path="$RUNNER_TEMP/lsh-bridge.tar.gz"
+          smoke_dir=$(mktemp -d)
+          trap 'rm -rf "$smoke_dir"' EXIT
           python3 .github/scripts/prepare_example.py "$smoke_dir/example" "$package_path"
           platformio run -d "$smoke_dir/example" -e release
+          python3 .github/scripts/report_firmware_dependencies.py "$smoke_dir/example/.pio/libdeps/release" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save tested release package
         if: startsWith(github.ref, 'refs/tags/v')
