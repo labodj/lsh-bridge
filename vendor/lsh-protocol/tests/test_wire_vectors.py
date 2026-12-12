@@ -10,6 +10,16 @@ from jsonschema.validators import validator_for
 
 
 class WireContract(unittest.TestCase):
+    def test_uart_recovery_traces(self):
+        shared = Path(__file__).resolve().parents[1] / "shared"
+        traces = json.loads((shared / "lsh_protocol_golden_payloads.json").read_text())["uartRecovery"]
+        self.assertTrue(traces)
+        for name, trace in traces.items():
+            with self.subTest(name=name):
+                self.assertEqual(len(bytes.fromhex(trace["uart"])), len(trace["events"]))
+                self.assertRegex(trace["events"], r"^[.D]*F$")
+                self.assertIn(len(bytes.fromhex(trace["recovered"])), (1, 2))
+
     def test_golden_payloads_and_wire_vectors(self):
         shared = Path(__file__).resolve().parents[1] / "shared"
         golden = json.loads((shared / "lsh_protocol_golden_payloads.json").read_text())

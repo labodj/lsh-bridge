@@ -2,7 +2,7 @@
  * @file    transport.hpp
  * @author  Jacopo Labardi (labodj)
  * @brief Defines the serial MsgPack frame transport byte contract.
- * @note Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * @note Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  *
  * Copyright 2026 Jacopo Labardi
  *

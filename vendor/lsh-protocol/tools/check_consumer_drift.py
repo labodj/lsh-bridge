@@ -10,13 +10,14 @@ PROTOCOL = Path(__file__).resolve().parents[1]
 MANIFEST = "shared/lsh_protocol_manifest.json"
 
 
-def previous_manifest(revision):
+def previous_manifest(current):
+    """Allow one complete prior snapshot, including generator-only revisions."""
     commits = subprocess.check_output(
         ["git", "log", "--first-parent", "--format=%H", "--", MANIFEST], cwd=PROTOCOL, text=True
     ).splitlines()
     for commit in commits:
         manifest = json.loads(subprocess.check_output(["git", "show", f"{commit}:{MANIFEST}"], cwd=PROTOCOL))
-        if manifest["specRevision"] != revision:
+        if manifest != current:
             return manifest
     return None
 
@@ -40,7 +41,7 @@ def main():
     parser.add_argument("--allow-previous", action="store_true")
     args = parser.parse_args()
     current = json.loads((PROTOCOL / MANIFEST).read_text())
-    previous = previous_manifest(current["specRevision"]) if args.allow_previous else None
+    previous = previous_manifest(current) if args.allow_previous else None
     consumers = sorted({item["consumer"] for item in current["consumerArtifacts"]})
     for consumer in consumers:
         errors = mismatches(args.workspace, consumer, current)

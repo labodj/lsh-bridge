@@ -74,6 +74,39 @@ std::vector<std::uint8_t> fromHex(const std::string &hex)
     return bytes;
 }
 
+void testSharedUartRecovery()
+{
+    using namespace lsh::bridge::transport;
+    std::ifstream input("vendor/lsh-protocol/shared/lsh_protocol_golden_payloads.json");
+    DynamicJsonDocument document(32768);
+    TEST_ASSERT_FALSE(deserializeJson(document, input));
+    const auto cases = document["uartRecovery"].as<JsonObjectConst>();
+    TEST_ASSERT_GREATER_THAN(0, cases.size());
+    for (const auto entry : cases)
+    {
+        char buffer[2]{};
+        MsgPackFrameReceiver receiver(buffer, sizeof(buffer));
+        std::string events;
+        const auto expected = fromHex(entry.value()["recovered"].as<std::string>());
+        for (const auto byte : fromHex(entry.value()["uart"].as<std::string>()))
+        {
+            const auto result = receiver.consumeByte(byte, 0);
+            if (result == MsgPackFrameConsumeResult::FrameComplete)
+            {
+                events += 'F';
+                TEST_ASSERT_EQUAL_UINT(expected.size(), receiver.frameLength());
+                TEST_ASSERT_EQUAL_MEMORY_MESSAGE(expected.data(), buffer, expected.size(), entry.key().c_str());
+                receiver.reset();
+            }
+            else
+            {
+                events += result == MsgPackFrameConsumeResult::FrameDiscarded ? 'D' : '.';
+            }
+        }
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(entry.value()["events"].as<const char *>(), events.c_str(), entry.key().c_str());
+    }
+}
+
 void testSharedV3WireVectors()
 {
     std::ifstream input("vendor/lsh-protocol/shared/lsh_protocol_golden_payloads.json");
@@ -229,6 +262,7 @@ int main(int, char **)
     RUN_TEST(testCanonicalMsgPackBoundariesInFixedBuffer);
     RUN_TEST(testValidSetSingleActuator);
     RUN_TEST(testSharedV3WireVectors);
+    RUN_TEST(testSharedUartRecovery);
     RUN_TEST(testLshRelayStateRejectsBooleans);
     RUN_TEST(testRejectsDuplicateFields);
     RUN_TEST(testCommandAssemblyEverySplit);

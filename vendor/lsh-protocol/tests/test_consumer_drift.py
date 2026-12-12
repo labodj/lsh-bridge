@@ -11,6 +11,14 @@ from tools import check_consumer_drift as drift
 
 
 class ConsumerDrift(unittest.TestCase):
+    def test_previous_manifest_includes_generator_only_change(self):
+        current = {"specRevision": 3, "inputs": {"generator": "b"}}
+        older = {"specRevision": 3, "inputs": {"generator": "a"}}
+        with patch.object(drift.subprocess, "check_output", side_effect=[
+            "new\nold", json.dumps(current), json.dumps(older)
+        ]):
+            self.assertEqual(drift.previous_manifest(current), older)
+
     def test_changed_generated_schema_or_missing_reference_rejects_each_revision(self):
         with TemporaryDirectory() as directory:
             workspace = Path(directory)

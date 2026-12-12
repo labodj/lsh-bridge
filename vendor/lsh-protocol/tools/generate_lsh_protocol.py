@@ -661,7 +661,8 @@ def render_cpp_protocol(
     """Render the shared command/key header used by C++ targets."""
 
     key_lines = "\n".join(
-        f'        inline constexpr char {name}[] = "{value}";' for name, value in spec.keys.items()
+        f'        inline constexpr char {name}[] = "{value}"; //!< {protocol_key_description(name)}'
+        for name, value in spec.keys.items()
     )
     command_lines = "\n".join(
         f"            {command.cpp_name} = {command.value}, //!< {cpp_comment(command.description)}"
@@ -676,7 +677,7 @@ def render_cpp_protocol(
  * @file    {file_name}
  * @author  Jacopo Labardi (labodj)
  * @brief Defines the communication protocol contract (JSON keys and command IDs).
- * @note Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * @note Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  *
  * Copyright 2026 Jacopo Labardi
  *
@@ -738,7 +739,7 @@ def render_cpp_transport(header_guard: str, cpp_namespace: str, *, file_name: st
  * @file    {file_name}
  * @author  Jacopo Labardi (labodj)
  * @brief Defines the serial MsgPack frame transport byte contract.
- * @note Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * @note Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  *
  * Copyright 2026 Jacopo Labardi
  *
@@ -805,13 +806,13 @@ def render_cpp_static_payloads(
         payload_lines.append(
             f"    // --- {payload.name} ---\n"
             f"    inline constexpr {array_type}<uint8_t, {json_raw_size}> JSON_RAW_{payload.symbol_name}_BYTES = "
-            f"{{{json_raw_bytes}}};\n"
+            f"{{{json_raw_bytes}}}; //!< JSON for MQTT, without a line terminator.\n"
             f"    inline constexpr {array_type}<uint8_t, {json_serial_size}> JSON_SERIAL_{payload.symbol_name}_BYTES = "
-            f"{{{json_serial_bytes}}};\n"
+            f"{{{json_serial_bytes}}}; //!< JSON for UART, including the terminating newline.\n"
             f"    inline constexpr {array_type}<uint8_t, {msgpack_raw_size}> MSGPACK_RAW_{payload.symbol_name}_BYTES = "
-            f"{{{msgpack_raw_bytes}}};\n"
+            f"{{{msgpack_raw_bytes}}}; //!< MessagePack for MQTT, without serial framing.\n"
             f"    inline constexpr {array_type}<uint8_t, {msgpack_serial_size}> MSGPACK_SERIAL_{payload.symbol_name}_BYTES = "
-            f"{{{msgpack_serial_bytes}}};"
+            f"{{{msgpack_serial_bytes}}}; //!< Escaped MessagePack with UART frame delimiters."
         )
 
     enum_lines = "\n".join(f"        {payload.cpp_name}," for payload in target_payloads)
@@ -821,7 +822,7 @@ def render_cpp_static_payloads(
  * @file    {file_name}
  * @author  Jacopo Labardi (labodj)
  * @brief Defines target-specific pre-serialized static payload bytes for raw and serial transports.
- * @note Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * @note Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  *
  * Copyright 2026 Jacopo Labardi
  *
@@ -846,6 +847,7 @@ def render_cpp_static_payloads(
 
 namespace constants::payloads
 {{
+    /// Index into the fixed command payloads available on this target.
     enum class StaticType : uint8_t
     {{
 {enum_lines}
@@ -879,7 +881,7 @@ def render_ts_protocol(spec: ProtocolSpec) -> str:
 
     return f"""/**
  * Auto-generated from shared/lsh_protocol.json.
- * Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  */
 
 export const LSH_PROTOCOL_SPEC_REVISION = {spec.spec_revision} as const;
@@ -1033,36 +1035,29 @@ def render_json_schema(spec: ProtocolSpec) -> str:
     return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 
-def consumer_artifact_outputs(spec: ProtocolSpec) -> list[dict[str, str]]:
-    """Return expected generated consumer artifacts and hashes for drift checks."""
+CONSUMERS = {
+    TARGET_CORE: "lsh-core",
+    TARGET_BRIDGE: "lsh-bridge",
+    CLI_TARGET_COORDINATOR: "labo-smart-home-coordinator",
+}
 
-    outputs = [
-        {
-            "consumer": "lsh-core",
-            "target": TARGET_CORE,
-            "path": "lsh-core/src/communication/constants/protocol.hpp",
-            "content": render_cpp_protocol(
+
+def render_consumer_files(spec: ProtocolSpec, target: str) -> dict[str, str]:
+    """Use the same relative paths and renderers for generation and hashing."""
+    if target == TARGET_CORE:
+        return {
+            "src/communication/constants/protocol.hpp": render_cpp_protocol(
                 spec,
                 "LSH_CORE_COMMUNICATION_CONSTANTS_PROTOCOL_HPP",
                 "lsh::core",
                 file_name="protocol.hpp",
             ),
-        },
-        {
-            "consumer": "lsh-core",
-            "target": TARGET_CORE,
-            "path": "lsh-core/src/communication/constants/transport.hpp",
-            "content": render_cpp_transport(
+            "src/communication/constants/transport.hpp": render_cpp_transport(
                 "LSH_CORE_COMMUNICATION_CONSTANTS_TRANSPORT_HPP",
                 "lsh::core",
                 file_name="transport.hpp",
             ),
-        },
-        {
-            "consumer": "lsh-core",
-            "target": TARGET_CORE,
-            "path": "lsh-core/src/communication/constants/static_payloads.hpp",
-            "content": render_cpp_static_payloads(
+            "src/communication/constants/static_payloads.hpp": render_cpp_static_payloads(
                 spec,
                 target=TARGET_CORE,
                 header_guard="LSH_CORE_COMMUNICATION_CONSTANTS_STATIC_PAYLOADS_HPP",
@@ -1070,33 +1065,21 @@ def consumer_artifact_outputs(spec: ProtocolSpec) -> list[dict[str, str]]:
                 array_type="etl::array",
                 file_name="static_payloads.hpp",
             ),
-        },
-        {
-            "consumer": "lsh-bridge",
-            "target": TARGET_BRIDGE,
-            "path": "lsh-bridge/src/constants/communication_protocol.hpp",
-            "content": render_cpp_protocol(
+        }
+    if target == TARGET_BRIDGE:
+        return {
+            "src/constants/communication_protocol.hpp": render_cpp_protocol(
                 spec,
                 "LSH_BRIDGE_CONSTANTS_COMMUNICATION_PROTOCOL_HPP",
                 "lsh::bridge",
                 file_name="communication_protocol.hpp",
             ),
-        },
-        {
-            "consumer": "lsh-bridge",
-            "target": TARGET_BRIDGE,
-            "path": "lsh-bridge/src/constants/transport.hpp",
-            "content": render_cpp_transport(
+            "src/constants/transport.hpp": render_cpp_transport(
                 "LSH_BRIDGE_CONSTANTS_TRANSPORT_HPP",
                 "lsh::bridge",
                 file_name="transport.hpp",
             ),
-        },
-        {
-            "consumer": "lsh-bridge",
-            "target": TARGET_BRIDGE,
-            "path": "lsh-bridge/src/constants/payloads.hpp",
-            "content": render_cpp_static_payloads(
+            "src/constants/payloads.hpp": render_cpp_static_payloads(
                 spec,
                 target=TARGET_BRIDGE,
                 header_guard="LSH_BRIDGE_CONSTANTS_PAYLOADS_HPP",
@@ -1104,23 +1087,26 @@ def consumer_artifact_outputs(spec: ProtocolSpec) -> list[dict[str, str]]:
                 array_type="std::array",
                 file_name="payloads.hpp",
             ),
-        },
-        {
-            "consumer": "labo-smart-home-coordinator",
-            "target": CLI_TARGET_COORDINATOR,
-            "path": "labo-smart-home-coordinator/src/generated/protocol.ts",
-            "content": render_ts_protocol(spec),
-        },
-    ]
+        }
+    if target == CLI_TARGET_COORDINATOR:
+        return {
+            "src/generated/protocol.ts": render_ts_protocol(spec),
+        }
+    raise SpecError(f"Unknown consumer target '{target}'.")
+
+
+def consumer_artifact_outputs(spec: ProtocolSpec) -> list[dict[str, str]]:
+    """Return expected generated consumer artifacts and hashes for drift checks."""
 
     return [
         {
-            "consumer": output["consumer"],
-            "path": output["path"],
-            "sha256": sha256_text(output["content"]),
-            "target": output["target"],
+            "consumer": consumer,
+            "path": f"{consumer}/{path}",
+            "sha256": sha256_text(content),
+            "target": target,
         }
-        for output in outputs
+        for target, consumer in CONSUMERS.items()
+        for path, content in render_consumer_files(spec, target).items()
     ]
 
 
@@ -1135,6 +1121,10 @@ def render_protocol_manifest(
         "specRevision": spec.spec_revision,
         "wireProtocolMajor": spec.wire_protocol_major,
         "inputs": {
+            "generator": {
+                "path": describe_path(Path(__file__).resolve()),
+                "sha256": sha256_file(Path(__file__).resolve()),
+            },
             "spec": {
                 "path": describe_path(SPEC_PATH),
                 "sha256": sha256_file(SPEC_PATH),
@@ -1377,6 +1367,12 @@ def generated_outputs(
     outputs: list[tuple[Path, str]] = []
     shared_manifest_root: Path | None = None
 
+    roots = {
+        TARGET_CORE: core_root,
+        TARGET_BRIDGE: bridge_root,
+        CLI_TARGET_COORDINATOR: coordinator_root,
+    }
+
     for target in selected_targets:
         if target == CLI_TARGET_SHARED_DOC:
             root = shared_doc_root or ROOT
@@ -1395,94 +1391,15 @@ def generated_outputs(
             )
             continue
 
-        if target == TARGET_CORE:
-            if core_root is None:
-                raise SpecError("--core-root is required when target 'core' is selected.")
-            outputs.extend(
-                [
-                    (
-                        core_root / "src" / "communication" / "constants" / "protocol.hpp",
-                        render_cpp_protocol(
-                            spec,
-                            "LSH_CORE_COMMUNICATION_CONSTANTS_PROTOCOL_HPP",
-                            "lsh::core",
-                            file_name="protocol.hpp",
-                        ),
-                    ),
-                    (
-                        core_root / "src" / "communication" / "constants" / "transport.hpp",
-                        render_cpp_transport(
-                            "LSH_CORE_COMMUNICATION_CONSTANTS_TRANSPORT_HPP",
-                            "lsh::core",
-                            file_name="transport.hpp",
-                        ),
-                    ),
-                    (
-                        core_root / "src" / "communication" / "constants" / "static_payloads.hpp",
-                        render_cpp_static_payloads(
-                            spec,
-                            target=TARGET_CORE,
-                            header_guard="LSH_CORE_COMMUNICATION_CONSTANTS_STATIC_PAYLOADS_HPP",
-                            include_directive='#include "../../internal/etl_array.hpp"',
-                            array_type="etl::array",
-                            file_name="static_payloads.hpp",
-                        ),
-                    ),
-                ]
-            )
-            continue
-
-        if target == TARGET_BRIDGE:
-            if bridge_root is None:
-                raise SpecError("--bridge-root is required when target 'bridge' is selected.")
-            outputs.extend(
-                [
-                    (
-                        bridge_root / "src" / "constants" / "communication_protocol.hpp",
-                        render_cpp_protocol(
-                            spec,
-                            "LSH_BRIDGE_CONSTANTS_COMMUNICATION_PROTOCOL_HPP",
-                            "lsh::bridge",
-                            file_name="communication_protocol.hpp",
-                        ),
-                    ),
-                    (
-                        bridge_root / "src" / "constants" / "transport.hpp",
-                        render_cpp_transport(
-                            "LSH_BRIDGE_CONSTANTS_TRANSPORT_HPP",
-                            "lsh::bridge",
-                            file_name="transport.hpp",
-                        ),
-                    ),
-                    (
-                        bridge_root / "src" / "constants" / "payloads.hpp",
-                        render_cpp_static_payloads(
-                            spec,
-                            target=TARGET_BRIDGE,
-                            header_guard="LSH_BRIDGE_CONSTANTS_PAYLOADS_HPP",
-                            include_directive="#include <array>",
-                            array_type="std::array",
-                            file_name="payloads.hpp",
-                        ),
-                    ),
-                ]
-            )
-            continue
-
-        if target == CLI_TARGET_COORDINATOR:
-            if coordinator_root is None:
-                raise SpecError("--coordinator-root is required when target 'coordinator' is selected.")
-            outputs.extend(
-                [
-                    (
-                        coordinator_root / "src" / "generated" / "protocol.ts",
-                        render_ts_protocol(spec),
-                    ),
-                ]
-            )
-            continue
-
-        raise SpecError(f"Unknown target '{target}'. Valid targets: {', '.join(VALID_CLI_TARGETS)}.")
+        if target not in roots:
+            raise SpecError(f"Unknown target '{target}'. Valid targets: {', '.join(VALID_CLI_TARGETS)}.")
+        target_root = roots[target]
+        if target_root is None:
+            raise SpecError(f"--{target}-root is required when target '{target}' is selected.")
+        outputs.extend(
+            (target_root / path, content)
+            for path, content in render_consumer_files(spec, target).items()
+        )
 
     if shared_manifest_root is not None:
         shared_outputs = [

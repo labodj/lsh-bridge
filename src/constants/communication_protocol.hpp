@@ -2,7 +2,7 @@
  * @file    communication_protocol.hpp
  * @author  Jacopo Labardi (labodj)
  * @brief Defines the communication protocol contract (JSON keys and command IDs).
- * @note Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * @note Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  *
  * Copyright 2026 Jacopo Labardi
  *
@@ -32,15 +32,15 @@ namespace lsh::bridge
         inline constexpr uint8_t WIRE_PROTOCOL_MAJOR = 3U; //!< Handshake-only protocol major, transmitted only in DEVICE_DETAILS.
 
         // === JSON KEYS ===
-        inline constexpr char KEY_PAYLOAD[] = "p";
-        inline constexpr char KEY_PROTOCOL_MAJOR[] = "v";
-        inline constexpr char KEY_NAME[] = "n";
-        inline constexpr char KEY_ACTUATORS_ARRAY[] = "a";
-        inline constexpr char KEY_BUTTONS_ARRAY[] = "b";
-        inline constexpr char KEY_CORRELATION_ID[] = "c";
-        inline constexpr char KEY_ID[] = "i";
-        inline constexpr char KEY_STATE[] = "s";
-        inline constexpr char KEY_TYPE[] = "t";
+        inline constexpr char KEY_PAYLOAD[] = "p"; //!< Command discriminator.
+        inline constexpr char KEY_PROTOCOL_MAJOR[] = "v"; //!< Handshake-only protocol major used for wire compatibility checks.
+        inline constexpr char KEY_NAME[] = "n"; //!< Device name.
+        inline constexpr char KEY_ACTUATORS_ARRAY[] = "a"; //!< Actuator ID array.
+        inline constexpr char KEY_BUTTONS_ARRAY[] = "b"; //!< Button ID array.
+        inline constexpr char KEY_CORRELATION_ID[] = "c"; //!< Click correlation ID.
+        inline constexpr char KEY_ID[] = "i"; //!< Numeric actuator or button ID.
+        inline constexpr char KEY_STATE[] = "s"; //!< Actuator state or bit-packed state bytes.
+        inline constexpr char KEY_TYPE[] = "t"; //!< Click type discriminator.
 
         /**
          * @brief Valid command types for the 'p' (payload) key.
