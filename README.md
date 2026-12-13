@@ -3,22 +3,22 @@
 [![PlatformIO Registry](https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg)](https://registry.platformio.org/libraries/labodj/lsh-bridge)
 [![CI](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&sort=semver)](https://github.com/labodj/lsh-bridge/releases/latest)
-[![License](https://img.shields.io/github/license/labodj/lsh-bridge.svg)](https://github.com/labodj/lsh-bridge/blob/main/LICENSE)
 
-`lsh-bridge` is the ESP32 bridge runtime for the **Labo Smart Home** controller path. It
-talks to an `lsh-core` controller over UART, exposes the controller model over MQTT and
-Homie, and keeps the network-facing runtime synchronized with the physical panel.
+**[Start with Labo Smart Home](https://github.com/labodj/labo-smart-home#quick-start)**
+· [Command reference](https://github.com/labodj/labo-smart-home/blob/main/COMMANDS.md)
 
-The reference path documented here is one bridge per controller: a Controllino-style AVR
-device running `lsh-core`, an ESP32 running `lsh-bridge`, an MQTT broker, and the LSH
-coordinator or Node-RED logic layer above it.
+Add an ESP32 bridge when you want to see or control a wired controller over MQTT. Local
+switching works without a bridge. The launcher installs this library automatically.
 
-For a first installation, follow the
-[LSH Quick Start](https://github.com/labodj/labo-smart-home#quick-start) to download the
-launcher, create the starter and compile its firmware. You can build it on your computer
-before connecting either board. Edit `core/lsh_devices.toml` for buttons, relays and
-pins, and `lsh_stack.toml` for bridge profiles, MQTT settings and actions shared across
-devices.
+**Connect your first pair.** Check [UART levels and wiring](#hardware-integration)
+before connecting the boards.
+[Upload and provision the ESP32](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge).
+Enter Wi-Fi and broker settings and match its Device ID to the controller name. For the
+starter, watch `homie/5/panel/$state` reach `ready`.
+
+With the built-in broker settings and uv, run `python lsh-stack.pyz bridge verify panel`
+from the installation. Expect a synchronized controller and matching Homie states. For a
+standalone project see [First build](#first-build).
 
 The `main` branch can move ahead of tagged releases. For downstream projects, prefer
 released tags unless you are intentionally testing coordinated unreleased work across
