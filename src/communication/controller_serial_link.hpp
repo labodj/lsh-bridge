@@ -143,6 +143,8 @@ private:
 
     [[nodiscard]] auto deserialize() -> constants::DeserializeExitCode;
     void dispatchReceivedMessage();
+    void
+    deliverFrame(constants::DeserializeExitCode messageType, constants::DeserializeExitCode validationResult, const ReceivedState &state);
     void reportFrameError();
     bool beginTransmission();
     bool txIncomplete = false;

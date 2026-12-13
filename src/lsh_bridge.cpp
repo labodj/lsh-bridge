@@ -785,6 +785,21 @@ public:
         return true;
     }
 
+    // Apply topology changes before publishing state so indices refer to the current snapshot.
+    void advanceSynchronization()
+    {
+        recordBridgeLoopPhase(BridgeLoopPhase::MqttResync);
+        this->processPendingMqttResync();
+        recordBridgeLoopPhase(BridgeLoopPhase::Bootstrap);
+        this->processBootstrapProgress();
+        recordBridgeLoopPhase(BridgeLoopPhase::TopologyMigration);
+        this->processPendingTopologyMigration();
+        recordBridgeLoopPhase(BridgeLoopPhase::ActuatorBatch);
+        this->controllerSerialLink.processPendingActuatorBatch();
+        recordBridgeLoopPhase(BridgeLoopPhase::StatePublish);
+        this->processPendingStatePublishes();
+    }
+
     /**
      * @brief Retry MQTT-side resynchronization after reconnect or publish refusal.
      * @details This helper retries subscriptions plus retained `conf` / `state`
@@ -2087,27 +2102,14 @@ void LSHBridge::loop()
     recordBridgeLoopPhase(BridgeLoopPhase::MqttQueue);
     impl.processQueuedMqttCommands();
     yield();
-    recordBridgeLoopPhase(BridgeLoopPhase::MqttResync);
-    impl.processPendingMqttResync();
-    recordBridgeLoopPhase(BridgeLoopPhase::Bootstrap);
-    impl.processBootstrapProgress();
-    recordBridgeLoopPhase(BridgeLoopPhase::TopologyMigration);
-    impl.processPendingTopologyMigration();
-    recordBridgeLoopPhase(BridgeLoopPhase::ActuatorBatch);
-    impl.controllerSerialLink.processPendingActuatorBatch();
-    recordBridgeLoopPhase(BridgeLoopPhase::StatePublish);
-    impl.processPendingStatePublishes();
+    impl.advanceSynchronization();
     yield();
     recordBridgeLoopPhase(BridgeLoopPhase::BridgeDiagnostics);
     impl.publishPendingBridgeDiagnostics();
     (void)impl.publishBridgeBreadcrumbDiagnostic();
     recordBridgeLoopPhase(BridgeLoopPhase::SerialPing);
-    if (!impl.controllerSerialLink.sendJson(constants::payloads::StaticType::PING_))
-    {
-        // A rejected heartbeat is harmless here: either the ping interval is
-        // still closed or the UART refused the frame. In both cases the next
-        // loop iteration will retry under the same normal pacing rules.
-    }
+    // A closed interval or busy UART defers the heartbeat until the next paced attempt.
+    (void)impl.controllerSerialLink.sendJson(constants::payloads::StaticType::PING_);
     recordBridgeLoopPhase(BridgeLoopPhase::LoopEnd);
 }
 

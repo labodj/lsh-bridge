@@ -1213,6 +1213,19 @@ void ControllerSerialLink::onMessage(MessageCallback callback)
     this->messageCallback = callback;
 }
 
+// Keep the wire type for observers, but only validated frames refresh liveness.
+void ControllerSerialLink::deliverFrame(DeserializeExitCode messageType, DeserializeExitCode validationResult, const ReceivedState &state)
+{
+    if (isLivenessEligibleFrameType(validationResult))
+    {
+        this->updateLastReceivedTime();
+    }
+    if (this->messageCallback.is_valid())
+    {
+        this->messageCallback(messageType, this->receivedDoc, state);
+    }
+}
+
 /**
  * @brief Validate a parsed frame before refreshing liveness; dispatch its original type even on a semantic error.
  * @details The runtime uses the STATE validation result to choose its recovery request. A valid mask can be applied
@@ -1222,18 +1235,6 @@ void ControllerSerialLink::dispatchReceivedMessage()
 {
     const auto messageType = this->deserialize();
     ReceivedState state{};
-    const auto dispatch = [&](DeserializeExitCode validationResult)
-    {
-        if (isLivenessEligibleFrameType(validationResult))
-        {
-            this->updateLastReceivedTime();
-        }
-        if (this->messageCallback.is_valid())
-        {
-            this->messageCallback(messageType, this->receivedDoc, state);
-        }
-    };
-
     if (messageType == DeserializeExitCode::OK_DETAILS)
     {
         // Only DETAILS needs a topology snapshot. Dispatch while the borrowed pointer is valid.
@@ -1243,16 +1244,16 @@ void ControllerSerialLink::dispatchReceivedMessage()
         {
             state.details = &details;
         }
-        dispatch(result);
+        this->deliverFrame(messageType, result, state);
         return;
     }
     if (messageType == DeserializeExitCode::OK_STATE)
     {
         state.result = decodeReceivedPackedState(this->receivedDoc, this->virtualDevice.getTotalActuators(), state.mask);
-        dispatch(state.result);
+        this->deliverFrame(messageType, state.result, state);
         return;
     }
-    dispatch(messageType);
+    this->deliverFrame(messageType, messageType, state);
 }
 
 /**
