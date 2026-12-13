@@ -187,7 +187,7 @@ class Monitor:
             for prefix in self.prefixes
             for suffix in (
                 "$state",
-                "$implementation/reset-reason",
+                "$implementation/reset/reason",
                 *("$stats/" + name for name in STATS),
             )
         ]

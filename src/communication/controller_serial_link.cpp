@@ -1265,8 +1265,9 @@ void ControllerSerialLink::dispatchReceivedMessage()
  *          fairness budget so noisy UART traffic cannot monopolize one bridge
  *          loop iteration. Complete decoded payloads reach the runtime callback,
  *          while only semantically valid frames refresh serial liveness.
+ * @note Keep decoder scratch space off the stack until serial input arrives.
  */
-void ControllerSerialLink::processSerialBuffer()
+__attribute__((noinline)) void ControllerSerialLink::processSerialBuffer()
 {
     std::uint16_t consumedBytes = 0U;
 

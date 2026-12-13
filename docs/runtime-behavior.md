@@ -139,6 +139,20 @@ message replaces any incomplete assembly; disconnect requests its reset in the r
 callback, so the main loop never modifies a buffer while it is being copied. No partial
 command reaches the decoder or UART. This applies to both JSON and MessagePack.
 
+## Stack use during Homie discovery
+
+The bridge runs Homie, serial decoding, MQTT commands and diagnostics in sequence. With
+link-time optimization (LTO), the compiler can reserve local buffers for several of
+these operations in the same stack frame. The separate function calls marked `noinline`
+keep those buffers out of the discovery path while Homie opens the configuration file.
+
+The `release_aggressive` CI build enables the preallocated Homie MQTT queue and checks
+the final GCC stack reports with `.github/scripts/check_stack_usage.py`. It covers
+selected frames on that path. Measure the remaining stack on the intended board as well,
+including startup, reconnection and normal traffic. The filesystem and application
+callbacks use additional stack, and changing queue sizes or compiler options can change
+the result.
+
 ## Optional Serial MessagePack Framing
 
 When `CONFIG_MSG_PACK_ARDUINO` is enabled, serial MessagePack uses a framed transport.

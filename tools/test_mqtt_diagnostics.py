@@ -175,6 +175,7 @@ class BrokerTest(unittest.TestCase):
         prefix = "lsh-diagnostics-test/homie/-hall"
         for suffix, payload in {
             "$state": "ready",
+            "$implementation/reset/reason": "software",
             "$stats/uptime": "100",
             "$stats/freeheap": "90000",
             "$stats/mqttinbounddropped": "0",
@@ -191,9 +192,17 @@ class BrokerTest(unittest.TestCase):
         broker = {"host": "127.0.0.1", "port": self.port}
         with diagnostics.Monitor(args, broker, "lsh-diagnostics-test/homie") as monitor:
             monitor.wait(
-                lambda: prefix + "/$stats/uptime" in monitor.values, "retained stats"
+                lambda: (
+                    prefix + "/$stats/uptime" in monitor.values
+                    and prefix + "/$implementation/reset/reason" in monitor.values
+                ),
+                "retained stats and reset reason",
             )
             self.assertEqual(monitor.values[prefix + "/$stats/uptime"], ("100", True))
+            self.assertEqual(
+                monitor.values[prefix + "/$implementation/reset/reason"],
+                ("software", True),
+            )
             with patch.object(
                 monitor.client, "publish", wraps=monitor.client.publish
             ) as publish:

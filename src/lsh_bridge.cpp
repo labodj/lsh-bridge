@@ -1838,8 +1838,9 @@ public:
      *          the UART is idle, the bridge drains more aggressively up to the
      *          dedicated `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP` budget, so queue
      *          capacity and per-loop CPU monopoly stay independently tunable.
+     * @note Keep the command copy off the stack while Homie advertises the device.
      */
-    void processQueuedMqttCommands()
+    __attribute__((noinline)) void processQueuedMqttCommands()
     {
         const bool serialHadPendingRx = serial->available();
         const std::uint8_t maxCommandsThisLoop = serialHadPendingRx ? 1U : constants::runtime::MQTT_MAX_COMMANDS_PER_LOOP;

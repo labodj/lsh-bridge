@@ -86,7 +86,7 @@ Install from the PlatformIO Registry:
 ```ini
 lib_deps =
     ESP32Async/AsyncTCP@^3.5.0
-    labodj/homie-v5@4.1.6
+    labodj/homie-v5@4.1.7
     labodj/lsh-bridge@^1.9.8
 ```
 
@@ -248,7 +248,7 @@ Validated baseline:
 - ESP32
 - Arduino framework
 - `pioarduino/platform-espressif32`
-- Homie convention v5 through `labodj/homie-v5` 4.1.6 and its maintained
+- Homie convention v5 through `labodj/homie-v5` 4.1.7 and its maintained
   `bertmelis/espMqttClient` backend
 
 Recommended PlatformIO platform:

@@ -90,6 +90,7 @@ void clearPendingBridgeDiagnostics(ControllerSerialLink &controllerSerialLink, M
 
 /**
  * @brief Publish pending bridge-local diagnostics on the `bridge` topic.
+ * @note Keep the JSON scratch space out of the caller's stack frame under LTO.
  * @details Diagnostics are emitted from the main loop, not from callbacks, so
  *          the bridge never tries to publish MQTT while already executing the
  *          MQTT client's message callback.
@@ -100,11 +101,11 @@ void clearPendingBridgeDiagnostics(ControllerSerialLink &controllerSerialLink, M
  * @param hasBridgeTopic True when the bridge can publish on its device-scoped `bridge` topic.
  * @param bridgeTopic Device-scoped MQTT topic used for bridge-local runtime events.
  */
-void publishPendingBridgeDiagnostics(ControllerSerialLink &controllerSerialLink,
-                                     MqttCommandQueue &mqttCommandQueue,
-                                     bool homieConnected,
-                                     bool hasBridgeTopic,
-                                     const char *bridgeTopic)
+__attribute__((noinline)) void publishPendingBridgeDiagnostics(ControllerSerialLink &controllerSerialLink,
+                                                               MqttCommandQueue &mqttCommandQueue,
+                                                               bool homieConnected,
+                                                               bool hasBridgeTopic,
+                                                               const char *bridgeTopic)
 {
     if (!homieConnected || !hasBridgeTopic || bridgeTopic == nullptr || bridgeTopic[0] == '\0')
     {

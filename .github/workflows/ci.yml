@@ -146,7 +146,15 @@ jobs:
           set -eu
           example="$RUNNER_TEMP/bridge-example"
           python3 .github/scripts/prepare_example.py "$example" "$GITHUB_WORKSPACE"
+          if [ "${{ matrix.env }}" = release_aggressive ]; then
+            export PLATFORMIO_BUILD_FLAGS="-DHOMIE_PENDING_MQTT_MESSAGE_PREALLOCATED=1"
+            export PLATFORMIO_EXTRA_SCRIPTS="post:$GITHUB_WORKSPACE/.github/scripts/stack_usage_flags.py"
+          fi
           platformio run -d "$example" -e "${{ matrix.env }}"
+
+          if [ "${{ matrix.env }}" = release_aggressive ]; then
+            python3 .github/scripts/check_stack_usage.py "$example/.pio/build/release_aggressive"
+          fi
 
           python3 .github/scripts/report_firmware_dependencies.py "$example/.pio/libdeps/${{ matrix.env }}" >> "$GITHUB_STEP_SUMMARY"
 
