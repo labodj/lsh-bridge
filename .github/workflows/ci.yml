@@ -1,8 +1,5 @@
 name: CI & Release
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-
 on:
   push:
     branches: ["main"]
@@ -10,6 +7,15 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      core_ref:
+        description: "Optional lsh-core revision for replay"
+        type: string
+      bridge_ref:
+        description: "Optional lsh-bridge revision for replay"
+        type: string
+      coordinator_ref:
+        description: "Optional labo-smart-home-coordinator revision for replay"
+        type: string
       require_current:
         description: "Verify every consumer has adopted this revision"
         type: boolean
@@ -17,22 +23,22 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
 
 jobs:
-  validate-generated-shared-doc:
+  validate-protocol:
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -41,38 +47,8 @@ jobs:
 
       - name: Check canonical examples, schema and serial frames
         run: |
-          python -m pip install "msgpack>=1,<2" "jsonschema>=4,<5"
+          python -m pip install -r tests/requirements.txt
           python -m unittest discover -s tests
-
-  lint-markdown:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "lts/*"
-
-      - name: Lint Markdown
-        run: npx --yes markdownlint-cli2@0.24.2
-
-  smoke-test-all-target-generators:
-    needs: validate-generated-shared-doc
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
 
       - name: Smoke-test all generator targets
         run: |
@@ -86,38 +62,48 @@ jobs:
             --bridge-root "${RUNNER_TEMP}/lsh-bridge" \
             --coordinator-root "${RUNNER_TEMP}/labo-smart-home-coordinator"
 
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "lts/*"
+
+      - name: Lint Markdown
+        run: npx --yes markdownlint-cli2@0.24.2
+
   cross-repo-protocol-drift:
-    needs: validate-generated-shared-doc
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Checkout protocol
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: lsh-protocol
           fetch-depth: 0
 
       - name: Checkout lsh-core
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-core
+          ref: ${{ inputs.core_ref }}
           path: lsh-core
 
       - name: Checkout lsh-bridge
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-bridge
+          ref: ${{ inputs.bridge_ref }}
           path: lsh-bridge
 
       - name: Checkout coordinator
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/labo-smart-home-coordinator
+          ref: ${{ inputs.coordinator_ref }}
           path: labo-smart-home-coordinator
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -125,15 +111,16 @@ jobs:
         env:
           REQUIRE_CURRENT: ${{ inputs.require_current }}
         run: |
+          for repo in lsh-core lsh-bridge labo-smart-home-coordinator; do
+            echo "$repo $(git -C "$repo" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
           args=()
           if [[ "$REQUIRE_CURRENT" != "true" ]]; then args+=(--allow-previous); fi
           python lsh-protocol/tools/check_consumer_drift.py "${args[@]}"
 
   release:
     needs:
-      - validate-generated-shared-doc
-      - lint-markdown
-      - smoke-test-all-target-generators
+      - validate-protocol
       - cross-repo-protocol-drift
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -143,10 +130,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           name: lsh-protocol ${{ github.ref_name }}
           generate_release_notes: true

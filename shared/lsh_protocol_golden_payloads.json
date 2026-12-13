@@ -213,5 +213,27 @@
       "msgpack": "82a1700ca173dc0010ccffccffccffccffccffccffccffccffccffccffccffccffccffccffccffccff",
       "uart": "c082a1700ca173dc0010ccffccffccffccffccffccffccffccffccffccffccffccffccffccffccffccffc0"
     }
+  },
+  "uartRecovery": {
+    "invalidEscape": {
+      "uart": "c0db01ffc0c042c0",
+      "events": "....D..F",
+      "recovered": "42"
+    },
+    "truncatedEscape": {
+      "uart": "c0dbc0c0dbdcc0",
+      "events": "..D...F",
+      "recovered": "c0"
+    },
+    "bufferOverflow": {
+      "uart": "c0010203c0c0dbddc0",
+      "events": "....D...F",
+      "recovered": "db"
+    },
+    "leadingNoise": {
+      "uart": "ff00c0c01122c0",
+      "events": "......F",
+      "recovered": "1122"
+    }
   }
 }
