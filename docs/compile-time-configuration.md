@@ -263,6 +263,13 @@ Those behaviors are documented in
 
 ## PlatformIO Example
 
+The `release_aggressive` example uses link-time optimization (LTO). On Arduino-ESP32
+4.0.0, the order of TLS headers can give the same Mbed TLS fields different names in
+different translation units. The example sets `-DMBEDTLS_ALLOW_PRIVATE_ACCESS=` for the
+whole firmware to match ESP-IDF's empty definition before any header is read. Keep the
+trailing `=`. CI treats inconsistent type definitions as link errors (`-Werror=odr`) in
+this profile. The library does not export the flag to consumers.
+
 ```ini
 build_flags =
     -I include
