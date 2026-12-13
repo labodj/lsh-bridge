@@ -81,13 +81,22 @@ jobs:
         run: uv sync --locked --all-groups
 
       - name: Install MQTT broker for loopback tests
+        if: steps.changes.outputs.docs-only != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install --yes mosquitto
           command -v mosquitto
 
       - name: Run shared quality gate
+        if: steps.changes.outputs.docs-only != 'true'
         run: npm run check
+
+      - name: Check documentation and release metadata
+        if: steps.changes.outputs.docs-only == 'true'
+        run: |
+          npm run format:check
+          npm run lint:md
+          uv run python -m unittest discover -s tools -p 'test_release_version.py'
 
       - name: Validate generated protocol artifacts
         run: python3 tools/update_lsh_protocol.py --check
@@ -167,6 +176,28 @@ jobs:
             ~/.platformio/platforms
           key: ${{ steps.pio-cache.outputs.cache-primary-key }}
 
+  native:
+    needs: quality
+    if: needs.quality.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
+
+      - name: Run native codec and bridge loop tests
+        run:
+          platformio test -e native_json -e native_msgpack -e native_runtime -e
+          native_runtime_msgpack
+
   package-registry-smoke:
     needs: quality
     runs-on: ubuntu-latest
@@ -192,11 +223,6 @@ jobs:
 
       - name: Install PlatformIO
         run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
-
-      - name: Run native codec and bridge loop tests
-        run:
-          platformio test -e native_json -e native_msgpack -e native_runtime -e
-          native_runtime_msgpack
 
       - name: Validate registry archive and links
         run: |
@@ -226,7 +252,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [quality, build-public-example, package-registry-smoke]
+    needs: [quality, native, build-public-example, package-registry-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
