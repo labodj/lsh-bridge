@@ -139,6 +139,11 @@ message replaces any incomplete assembly; disconnect requests its reset in the r
 callback, so the main loop never modifies a buffer while it is being copied. No partial
 command reaches the decoder or UART. This applies to both JSON and MessagePack.
 
+The bridge yields after Homie, after processing incoming serial data, after the MQTT
+command batch and after state publication. This preserves scheduling opportunities
+during I/O without yielding between each idle maintenance check. The UART and MQTT work
+limits still apply to every iteration.
+
 ## Stack use during Homie discovery
 
 The bridge runs Homie, serial decoding, MQTT commands and diagnostics in sequence. With

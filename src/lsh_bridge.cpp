@@ -2071,6 +2071,7 @@ void LSHBridge::loop()
     timeKeeper::update();
     recordBridgeLoopPhase(BridgeLoopPhase::HomieLoop);
     Homie.loop();
+    // Yield at I/O and queue boundaries, skipping handoffs between idle maintenance phases.
     yield();
 
     if (impl.serial->available())
@@ -2083,29 +2084,23 @@ void LSHBridge::loop()
     recordBridgeLoopPhase(BridgeLoopPhase::ControllerConnectivity);
     impl.refreshControllerConnectivity();
     impl.updateWriteSession();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::MqttQueue);
     impl.processQueuedMqttCommands();
     yield();
     recordBridgeLoopPhase(BridgeLoopPhase::MqttResync);
     impl.processPendingMqttResync();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::Bootstrap);
     impl.processBootstrapProgress();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::TopologyMigration);
     impl.processPendingTopologyMigration();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::ActuatorBatch);
     impl.controllerSerialLink.processPendingActuatorBatch();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::StatePublish);
     impl.processPendingStatePublishes();
     yield();
     recordBridgeLoopPhase(BridgeLoopPhase::BridgeDiagnostics);
     impl.publishPendingBridgeDiagnostics();
     (void)impl.publishBridgeBreadcrumbDiagnostic();
-    yield();
     recordBridgeLoopPhase(BridgeLoopPhase::SerialPing);
     if (!impl.controllerSerialLink.sendJson(constants::payloads::StaticType::PING_))
     {
