@@ -2,21 +2,50 @@
 
 [![Build Status](https://github.com/labodj/lsh-protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/labodj/lsh-protocol/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-protocol?display_name=tag&sort=semver)](https://github.com/labodj/lsh-protocol/releases/latest)
-[![License](https://img.shields.io/github/license/labodj/lsh-protocol.svg)](https://github.com/labodj/lsh-protocol/blob/main/LICENSE)
 
-`lsh-protocol` is the shared contract that keeps the public LSH repositories
-aligned on the same wire format.
+**[Start with Labo Smart Home](https://github.com/labodj/labo-smart-home#quick-start)**
+·
+[Command reference](https://github.com/labodj/labo-smart-home/blob/main/COMMANDS.md)
 
-It does not contain firmware logic, Node-RED flows, automation rules, or device
-configuration. It contains the part that needs to stay identical everywhere: wire
-keys, command IDs, click IDs, golden payloads, compatibility metadata, and the
-generator that turns those definitions into code for the public LSH projects.
+Setting up lights? You can skip this repository. The firmware and coordinator
+already include the message definitions.
+
+**Writing an integration?** Follow
+[a two-relay exchange](#a-complete-two-relay-exchange) and compare your messages
+with the [golden payloads](./shared/lsh_protocol_golden_payloads.json). This
+repository defines wire keys, command and click IDs, compatibility metadata and
+the code generator.
 
 The `main` branch can move ahead while coordinated work is in progress. If you
 are building outside the public LSH repositories, vendor a tagged release so the
 protocol copy in your project stays reproducible.
 
 ## Where This Fits
+
+Use these examples to check how a device announces its relays and reports a
+state change. Match the wire version used by your firmware.
+
+### A complete two-relay exchange
+
+This example uses newline-delimited JSON on the controller UART. The details
+declare actuator IDs 1 and 5 in that order. In each state byte, bit 0 therefore
+belongs to ID 1 and bit 1 to ID 5.
+
+| Sender     | Payload                                      | What the receiver learns or does   |
+| ---------- | -------------------------------------------- | ---------------------------------- |
+| Controller | `{"p":4}`                                    | The controller has restarted.      |
+| Bridge     | `{"p":10}`                                   | Ask for the device details.        |
+| Controller | `{"p":1,"v":3,"n":"panel","a":[1,5],"b":[]}` | IDs 1 and 5 are present.           |
+| Bridge     | `{"p":11}`                                   | Ask for the current outputs.       |
+| Controller | `{"p":2,"s":[2]}`                            | Only relay 5 is on.                |
+| Bridge     | `{"p":13,"i":1,"s":1}`                       | Turn on relay 1.                   |
+| Controller | `{"p":2,"s":[3]}`                            | Both relays are now on.            |
+
+The same logical payloads can use framed MsgPack. The
+[golden vectors](./shared/lsh_protocol_golden_payloads.json) give individual
+byte-level examples for testing a codec.
+
+### Implementations
 
 The protocol is shared by these repositories:
 
@@ -138,26 +167,6 @@ The base protocol does not decide how many hops a deployment has, whether a
 bridge exists, whether commands are forwarded, how state is projected into
 Homie, or how Home Assistant discovery is handled. Those are profile decisions.
 
-### A complete two-relay exchange
-
-This example uses newline-delimited JSON on the controller UART. The details
-declare actuator IDs 1 and 5 in that order. In each state byte, bit 0 therefore
-belongs to ID 1 and bit 1 to ID 5.
-
-| Sender     | Payload                                      | What the receiver learns or does   |
-| ---------- | -------------------------------------------- | ---------------------------------- |
-| Controller | `{"p":4}`                                    | The controller has restarted.      |
-| Bridge     | `{"p":10}`                                   | Ask for the device details.        |
-| Controller | `{"p":1,"v":3,"n":"panel","a":[1,5],"b":[]}` | IDs 1 and 5 are present.           |
-| Bridge     | `{"p":11}`                                   | Ask for the current outputs.       |
-| Controller | `{"p":2,"s":[2]}`                            | Only relay 5 is on.                |
-| Bridge     | `{"p":13,"i":1,"s":1}`                       | Turn on relay 1.                   |
-| Controller | `{"p":2,"s":[3]}`                            | Both relays are now on.            |
-
-The same logical payloads can use framed MsgPack. The
-[golden vectors](./shared/lsh_protocol_golden_payloads.json) give individual
-byte-level examples for testing a codec.
-
 ## Trusted Environment
 
 The LSH payload format assumes a trusted environment and a cooperative broker.
@@ -236,7 +245,8 @@ python3 tools/generate_lsh_protocol.py --check
 ```
 
 To replay the examples against the schema and an independent MsgPack implementation,
-install `jsonschema` and `msgpack` in your test environment and run
+install the pinned dependencies with `python -m pip install -r tests/requirements.txt`
+in your test environment and run
 `python -m unittest discover -s tests`.
 
 CI also checks generated protocol files in the public consumer repositories
@@ -246,6 +256,8 @@ each consumer must match one complete canonical revision (current or immediately
 previous), including its vendored inputs and generated output bytes. After updating
 the three subtrees, dispatch CI with `require_current` enabled or run
 `python tools/check_consumer_drift.py` in a workspace containing all three repos.
+The CI summary records the consumer commits. Enter those SHAs as `core_ref`,
+`bridge_ref`, and `coordinator_ref` in a manual run to replay the same comparison.
 
 Generate outputs for the public consumers:
 
@@ -299,3 +311,17 @@ Use these concepts precisely:
 Small documentation or generator-quality changes do not necessarily imply a new
 wire protocol major. Any payload shape or command meaning change must be handled
 with the same care as a firmware/API compatibility change.
+
+### Serial recovery fixtures
+
+The `uartRecovery` cases in `shared/lsh_protocol_golden_payloads.json` use a
+two-byte receive buffer. Each byte in `uart` produces one event. A dot means
+incomplete, `D` discards a malformed frame and `F` completes the frame in
+`recovered`. These short traces exercise framing independently of MessagePack
+decoding. Both firmware receivers replay them.
+
+The manifest hashes the generator separately from the wire specification.
+A comment-only change can therefore produce a new manifest with the same
+`specRevision`. During a coordinated update `--allow-previous` accepts only
+the immediately preceding complete manifest. Run the default strict check
+after refreshing all three consumers.

@@ -35,6 +35,17 @@ def mismatches(workspace, consumer, manifest):
             if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]]
 
 
+def check_frame_readers(workspace):
+    """The two independent transports share the same frame reader contract."""
+    relative = Path("src/communication/frame_reader.hpp")
+    readers = [workspace / name / relative for name in ("lsh-core", "lsh-bridge")]
+    for reader in readers:
+        if not reader.is_file():
+            raise SystemExit(f"Missing frame reader: {reader}")
+    if readers[0].read_bytes() != readers[1].read_bytes():
+        raise SystemExit(f"Frame reader drift: {readers[0]} != {readers[1]}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=PROTOCOL.parent)
@@ -43,6 +54,8 @@ def main():
     current = json.loads((PROTOCOL / MANIFEST).read_text())
     previous = previous_manifest(current) if args.allow_previous else None
     consumers = sorted({item["consumer"] for item in current["consumerArtifacts"]})
+    if {"lsh-core", "lsh-bridge"}.issubset(consumers):
+        check_frame_readers(args.workspace)
     for consumer in consumers:
         errors = mismatches(args.workspace, consumer, current)
         if not errors:

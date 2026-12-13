@@ -11,6 +11,20 @@ from tools import check_consumer_drift as drift
 
 
 class ConsumerDrift(unittest.TestCase):
+    def test_frame_readers_must_exist_and_match(self):
+        with TemporaryDirectory() as root:
+            workspace = Path(root)
+            with self.assertRaisesRegex(SystemExit, "Missing frame reader"):
+                drift.check_frame_readers(workspace)
+            for name in ("lsh-core", "lsh-bridge"):
+                reader = workspace / name / "src/communication/frame_reader.hpp"
+                reader.parent.mkdir(parents=True)
+                reader.write_bytes(b"shared")
+            drift.check_frame_readers(workspace)
+            reader.write_bytes(b"diverged")
+            with self.assertRaisesRegex(SystemExit, "Frame reader drift"):
+                drift.check_frame_readers(workspace)
+
     def test_previous_manifest_includes_generator_only_change(self):
         current = {"specRevision": 3, "inputs": {"generator": "b"}}
         older = {"specRevision": 3, "inputs": {"generator": "a"}}

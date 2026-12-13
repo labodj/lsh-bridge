@@ -56,11 +56,31 @@
   "inputs": {
     "generator": {
       "path": "tools/generate_lsh_protocol.py",
-      "sha256": "7e65205f14e0fe4425051ac1bf4d59477589f1837b1c7b4bf4be146ce3fcefda"
+      "sha256": "51c45ddc36321273e3a422245a12af325b4dd287320b2453e54652936a1998b9"
     },
     "goldenPayloads": {
       "path": "shared/lsh_protocol_golden_payloads.json",
       "sha256": "2ec028d94a785eb7eafcb4ed669590196aafd3ad96207dc1a8ce3debe3388a17"
+    },
+    "renderer.__init__": {
+      "path": "tools/lsh_render/__init__.py",
+      "sha256": "848254e0b1866ae2c83125770420595272e570d4c381e1e15c4178c67365a429"
+    },
+    "renderer.common": {
+      "path": "tools/lsh_render/common.py",
+      "sha256": "4a29b81bf3c5cf030e82ef7993d74c76733efe330304dc77972a38451eeeb444"
+    },
+    "renderer.cpp": {
+      "path": "tools/lsh_render/cpp.py",
+      "sha256": "0a20cb8b145e7feabf5fb509a4e0066147bd76922e47002567d6c556a9b7ba27"
+    },
+    "renderer.markdown": {
+      "path": "tools/lsh_render/markdown.py",
+      "sha256": "5a863399d5f862015b4e8772db525c703a64e28871172419c7c91b4dfdd400f9"
+    },
+    "renderer.typescript": {
+      "path": "tools/lsh_render/typescript.py",
+      "sha256": "de76d3c60e4bdcc9f5adb9ac27e046ebadd6143764cda9665576e0651bfa5603"
     },
     "spec": {
       "path": "shared/lsh_protocol.json",
