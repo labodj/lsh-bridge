@@ -65,21 +65,40 @@ enum class MqttCommandSlotState : std::uint8_t
     Reading   //!< The main loop reserved the slot and is copying payload bytes outside the queue lock.
 };
 
-/**
- * @brief Fixed-size storage slot for one queued MQTT command.
- */
+// Capture the origin at the first fragment. Neither queueing nor a slow
+// continuation may move a write into a later controller session or time window.
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+struct MqttCommandOrigin
+{
+    std::uint32_t controllerSession = 0U;
+    std::uint32_t receivedMs = 0U;
+};
+#else
+using MqttCommandOrigin = std::uint32_t;
+#endif
+
+/** @brief Fixed-size storage slot for one queued MQTT command. */
 struct QueuedMqttCommand
 {
     MqttCommandSource source = MqttCommandSource::Device;     //!< Topic family that produced this command.
     std::uint16_t length = 0U;                                //!< Number of valid bytes currently stored in `payload`.
     MqttCommandSlotState state = MqttCommandSlotState::Free;  //!< Internal slot lifecycle, ignored for stack-local command copies.
-    std::uint16_t generation = 0U;         //!< Queue generation that reserved this slot, used to reject stale commits after clear().
-    std::uint32_t controllerSession = 0U;  //!< Captured at the first fragment, before concurrent serial processing.
-    std::uint16_t sequence = 0U;           //!< Reservation order, used to preserve command ordering while copies happen outside the lock.
+    std::uint16_t generation = 0U;  //!< Queue generation that reserved this slot, used to reject stale commits after clear().
+    MqttCommandOrigin origin{};
+    std::uint16_t sequence = 0U;  //!< Reservation order, used to preserve command ordering while copies happen outside the lock.
     // Intentionally not zero-initialized for stack locals: dequeue() writes only
     // `length` live bytes, and parsers receive that exact length. This avoids a
     // full command-buffer memset before every queued MQTT command is processed.
     std::uint8_t payload[constants::controllerSerial::MQTT_COMMAND_MESSAGE_MAX_SIZE];  //!< Raw queued MQTT payload bytes.
+
+    [[nodiscard]] auto controllerSession() const -> std::uint32_t
+    {
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+        return this->origin.controllerSession;
+#else
+        return this->origin;
+#endif
+    }
 };
 
 /**
@@ -113,8 +132,8 @@ private:
     std::uint16_t rejectedUnsupportedForwardCommandCount = 0U;  //!< Aggregated number of unsupported forward drops.
 
 public:
-    [[nodiscard]] auto
-    enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength, std::uint32_t controllerSession = 0U) -> bool;
+    [[nodiscard]] auto enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength, MqttCommandOrigin origin = {})
+        -> bool;
     [[nodiscard]] auto dequeue(QueuedMqttCommand &outCommand) -> bool;
     void clear();
     void recordDroppedCommand(MqttCommandSource source);

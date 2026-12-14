@@ -150,9 +150,21 @@ immediately look like a disconnected controller.
 | `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY`         | `8U`                                   | Complete MQTT frames buffered while the serial side is busy                    |
 | `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP`          | `8U`                                   | Queued MQTT commands drained in one loop iteration while the UART is idle      |
 | `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS` | `50U`                                  | Quiet window used to coalesce actuator writes before transmission              |
+| `CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS`    | Unset                                  | Optional per-output write spacing and priority for local changes               |
 | `CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS`     | `1000U`                                | Maximum lifetime of one unstable pending actuator batch                        |
 | `CONFIG_ACTUATOR_COMMAND_MAX_MUTATION_COUNT` | `32U`                                  | Maximum accepted mutations merged into one pending actuator batch              |
 | `CONFIG_LSH_BRIDGE_DISABLE_RESET_TRIGGER`    | `0`                                    | Default for `BridgeOptions::disableResetTrigger`                               |
+
+Leave `CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS` unset to keep the default timing and
+memory layout. For controllers with a relay debounce, choose a positive interval
+slightly longer than that debounce and shorter than
+`CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS`. For example, try `105U` for a 100 ms debounce
+on a test bench. This enables
+[local priority](https://github.com/labodj/lsh-bridge/blob/main/docs/runtime-behavior.md#optional-local-priority-for-debounced-outputs).
+Budget two 32-bit timestamps per configured actuator slot, three actuator masks, one
+32-bit timestamp per MQTT queue slot and two more for assembly and processing, plus
+alignment. Check the implementation storage limit and measure switching times before
+deployment.
 
 `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY` costs RAM directly because each queued command owns
 one fixed-size command buffer. `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP` is a fairness

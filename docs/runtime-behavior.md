@@ -94,6 +94,27 @@ writes update their positions in that pending snapshot. The bridge sends at most
 frame per loop and retries a frame refused by the UART. Reported state always comes from
 the controller.
 
+### Optional local priority for debounced outputs
+
+With `CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS` set, each output has its own interval.
+The bridge spaces remote writes from the last successful UART write or confirmed
+transition. A remote reversal can therefore extend a short pulse. Other eligible outputs
+remain independent.
+
+When a synchronized controller reports a local change, that value wins. The bridge
+discards any pending request for the same output and ignores requests received before
+the interval expires. They never replay. Raw MQTT commands use the first fragment's
+arrival time, even if the queue drains later. Homie uses the start of the callback. A
+new request at the deadline is eligible. A packed write preserves protected positions
+and sends the remaining changes together once every position is eligible.
+
+The interval starts when the bridge observes the change. The first snapshot and
+duplicate reports do not start it. A `STATE` frame carries no origin. The bridge treats
+the next transition as remote feedback only if a successful write requested that change
+on the same output within the interval. An identical local action during that time is
+indistinguishable. A command already sent over UART cannot be recalled. Loss of
+synchronization clears pending writes and timing history.
+
 ## Unstable Command Storm Protection
 
 The bridge forwards stable intent, not endless toggles. A producer cannot keep one

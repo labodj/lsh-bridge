@@ -61,11 +61,11 @@ namespace
  * @param source Topic family that produced this command.
  * @param payload Raw MQTT payload bytes.
  * @param payloadLength Number of bytes available at `payload`.
+ * @param origin Controller session and optional time captured at the first fragment.
  * @return true if the command has been copied into the queue.
  * @return false if the payload is invalid or the queue is full.
  */
-auto MqttCommandQueue::enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength, std::uint32_t controllerSession)
-    -> bool
+auto MqttCommandQueue::enqueue(MqttCommandSource source, const char *payload, std::size_t payloadLength, MqttCommandOrigin origin) -> bool
 {
     if (payload == nullptr || payloadLength == 0U || payloadLength > constants::controllerSerial::MQTT_COMMAND_MESSAGE_MAX_SIZE)
     {
@@ -89,7 +89,7 @@ auto MqttCommandQueue::enqueue(MqttCommandSource source, const char *payload, st
                 reservedGeneration = this->queueGeneration;
                 slot.state = MqttCommandSlotState::Writing;
                 slot.generation = reservedGeneration;
-                slot.controllerSession = controllerSession;
+                slot.origin = origin;
                 slot.sequence = this->nextSequence;
                 slot.length = 0U;
                 ++this->nextSequence;
@@ -188,7 +188,7 @@ auto MqttCommandQueue::dequeue(QueuedMqttCommand &outCommand) -> bool
         return false;
     }
 
-    outCommand.controllerSession = this->queue[reservedIndex].controllerSession;
+    outCommand.origin = this->queue[reservedIndex].origin;
     outCommand.source = reservedSource;
     outCommand.length = reservedLength;
     std::memcpy(outCommand.payload, this->queue[reservedIndex].payload, reservedLength);

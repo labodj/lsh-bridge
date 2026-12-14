@@ -866,10 +866,15 @@ void ControllerSerialLink::bumpActuatorCommandBatchRevisionLocked() noexcept
  *
  * @param actuatorId logical actuator ID received from MQTT/Homie.
  * @param state desired actuator state.
- * @return true if the command has been accepted or was a harmless duplicate.
+ * @param receivedMs first fragment or Homie callback time, before waiting for the lock.
+ * @return true if the command was consumed, including duplicates and local overrides.
  * @return false if the actuator ID does not exist in the cached topology.
  */
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool state, std::uint32_t receivedMs) -> bool
+#else
 auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool state) -> bool
+#endif
 {
     DP_CONTEXT();
     DPL("↑ ID: ", actuatorId, " | state: ", state);
@@ -884,6 +889,13 @@ auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool s
     }
 
     this->lockActuatorCommandState();
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    if (this->localHasPriorityLocked(actuatorIndex, receivedMs, timeKeeper::getRealTime()))
+    {
+        this->unlockActuatorCommandState();
+        return true;
+    }
+#endif
     // If this exact actuator already has the same target value staged in the
     // currently pending batch, treat the repeat as a no-op so it doesn't keep
     // stretching the settle window for everyone else.
@@ -960,9 +972,32 @@ auto ControllerSerialLink::stageDesiredPackedStateBytes(const std::uint8_t *pack
     return true;
 }
 
-void ControllerSerialLink::stageFullActuatorState(const DesiredActuatorStateBitset &desiredSnapshot)
+void ControllerSerialLink::stageFullActuatorState(const DesiredActuatorStateBitset &requested)
 {
     this->lockActuatorCommandState();
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    // Keep SET_STATE atomic. Protected positions inherit the local state or
+    // a newer, already eligible intent instead of replaying the old request.
+    auto desiredSnapshot = requested;
+    const auto now = timeKeeper::getRealTime();
+    const auto total = this->virtualDevice.getTotalActuators();
+    std::uint8_t protectedCount = 0U;
+    for (std::uint8_t index = 0U; index < total; ++index)
+    {
+        if (this->localHasPriorityLocked(index, this->queuedCommandTimeMs, now))
+        {
+            desiredSnapshot.set(index, this->desiredActuatorStates.test(index));
+            ++protectedCount;
+        }
+    }
+    if (protectedCount == total)
+    {
+        this->unlockActuatorCommandState();
+        return;
+    }
+#else
+    const auto &desiredSnapshot = requested;
+#endif
     if (!this->fullActuatorStatePending || this->desiredActuatorStates != desiredSnapshot)
     {
         // An explicit full write supersedes all earlier per-ID intents.
@@ -974,6 +1009,42 @@ void ControllerSerialLink::stageFullActuatorState(const DesiredActuatorStateBits
     }
     this->unlockActuatorCommandState();
 }
+
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+// STATE has no origin tag. Only a recent successful write that actually
+// requested a change can explain the next binary edge on that same output.
+void ControllerSerialLink::noteActuatorTransitions(const ActuatorStateMask &confirmed)
+{
+    this->lockActuatorCommandState();
+    const auto now = timeKeeper::getTime();
+    const auto changed = this->virtualDevice.getStateBits() ^ confirmed;
+    const auto total = this->virtualDevice.getTotalActuators();
+    for (std::uint8_t index = 0U; index < total; ++index)
+    {
+        if (!changed.test(index))
+        {
+            continue;
+        }
+        const bool remote =
+            this->awaitingRemoteChange.test(index) && now - this->lastActuatorActivityMs[index] < CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS;
+        this->awaitingRemoteChange.reset(index);
+        this->recordActuatorActivityLocked(index, now);
+        if (remote)
+        {
+            continue;
+        }
+
+        // Discard the conflicting intent now. Merely delaying it would undo
+        // the local operation when the controller debounce expires.
+        this->lastLocalChangeMs[index] = now;
+        this->localChangeSeen.set(index);
+        this->desiredActuatorStates.set(index, confirmed.test(index));
+        this->desiredDirtyActuators.reset(index);
+    }
+    this->refreshPendingActuatorBatchStateLocked();
+    this->unlockActuatorCommandState();
+}
+#endif
 
 /**
  * @brief Send at most one settled command per loop. Single writes keep their wire IDs.
@@ -1016,9 +1087,32 @@ void ControllerSerialLink::processPendingActuatorBatch()
     const auto desiredSnapshot = this->desiredActuatorStates;
     const auto totalActuators = this->virtualDevice.getTotalActuators();
     std::uint8_t index = 0U;
-    if (!sendFull)
+    // Keep a newer intent in the existing batch until it can be written.
+    // Other IDs remain independent. A packed snapshot must stay atomic.
+    const auto waiting = [&](std::uint8_t target)
     {
-        while (index < totalActuators && !this->desiredDirtyActuators.test(index))
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+        return this->actuatorActivitySeen.test(target) &&
+               now - this->lastActuatorActivityMs[target] < CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS;
+#else
+        (void)target;
+        return false;
+#endif
+    };
+    if (sendFull)
+    {
+        for (std::uint8_t target = 0U; target < totalActuators; ++target)
+        {
+            if (waiting(target))
+            {
+                this->unlockActuatorCommandState();
+                return;
+            }
+        }
+    }
+    else
+    {
+        while (index < totalActuators && (!this->desiredDirtyActuators.test(index) || waiting(index)))
         {
             ++index;
         }
@@ -1050,6 +1144,26 @@ void ControllerSerialLink::processPendingActuatorBatch()
     }
 
     this->lockActuatorCommandState();
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    // A successful write starts the interval even if a newer intent arrived during TX.
+    const auto sent = timeKeeper::getRealTime();
+    const auto recordWrite = [&](std::uint8_t target)
+    {
+        this->recordActuatorActivityLocked(target, sent);
+        this->awaitingRemoteChange.set(target, desiredSnapshot.test(target) != this->virtualDevice.getStateBits().test(target));
+    };
+    if (sendFull)
+    {
+        for (std::uint8_t target = 0U; target < totalActuators; ++target)
+        {
+            recordWrite(target);
+        }
+    }
+    else
+    {
+        recordWrite(index);
+    }
+#endif
     if (this->actuatorCommandBatchRevision == snapshotRevision)
     {
         if (sendFull)
@@ -1075,6 +1189,12 @@ void ControllerSerialLink::processPendingActuatorBatch()
 void ControllerSerialLink::clearPendingActuatorBatch()
 {
     this->lockActuatorCommandState();
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    // A replacement topology may reuse a compact index for another output.
+    this->actuatorActivitySeen.reset();
+    this->localChangeSeen.reset();
+    this->awaitingRemoteChange.reset();
+#endif
     this->clearPendingActuatorBatchLocked();
     this->unlockActuatorCommandState();
 }

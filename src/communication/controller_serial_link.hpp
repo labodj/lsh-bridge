@@ -98,8 +98,34 @@ private:
     // controller-confirmed authoritative state.
     DesiredActuatorStateBitset desiredActuatorStates{};  //!< Explicit target values indexed by the compact topology.
     ActuatorStateMask desiredDirtyActuators{};           //!< Per-ID targets awaiting serial transmission.
-    std::uint16_t pendingActuatorMutationCount = 0U;     //!< Number of accepted non-duplicate changes merged into the current batch.
-    std::uint16_t actuatorCommandBatchRevision = 0U;     //!< Monotonic guard used to avoid committing stale snapshots after serial TX.
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    static_assert(CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS > 0U);
+    static_assert(CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS < constants::runtime::ACTUATOR_COMMAND_MAX_PENDING_MS);
+    std::uint32_t lastActuatorActivityMs[constants::virtualDevice::ACTUATOR_CONTAINER_CAPACITY]{};
+    ActuatorStateMask actuatorActivitySeen{};
+    ActuatorStateMask awaitingRemoteChange{};
+    // Keep the last local edge even after a later UART write. An older
+    // fragmented MQTT command can still be waiting for its final bytes.
+    std::uint32_t lastLocalChangeMs[constants::virtualDevice::ACTUATOR_CONTAINER_CAPACITY]{};
+    ActuatorStateMask localChangeSeen{};
+    std::uint32_t queuedCommandTimeMs = 0U;
+
+    [[nodiscard]] auto localHasPriorityLocked(std::uint8_t index, std::uint32_t receivedMs, std::uint32_t now) const -> bool
+    {
+        // Compare ages rather than absolute millis() values across wrap.
+        const auto elapsed = now - this->lastLocalChangeMs[index];
+        const auto age = now - receivedMs;
+        return this->localChangeSeen.test(index) && (elapsed < age || elapsed - age < CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS);
+    }
+
+    void recordActuatorActivityLocked(std::uint8_t index, std::uint32_t tick)
+    {
+        this->lastActuatorActivityMs[index] = tick;
+        this->actuatorActivitySeen.set(index);
+    }
+#endif
+    std::uint16_t pendingActuatorMutationCount = 0U;   //!< Number of accepted non-duplicate changes merged into the current batch.
+    std::uint16_t actuatorCommandBatchRevision = 0U;   //!< Monotonic guard used to avoid committing stale snapshots after serial TX.
     SemaphoreHandle_t actuatorCommandMutex = nullptr;  //!< Blocking mutex that protects the desired-state shadow across short serial sends.
     bool hasSeenControllerTraffic = false;     //!< True after the bridge has decoded at least one valid controller frame in this boot.
     bool actuatorCommandBatchPending = false;  //!< True while a full or per-ID command is waiting for transmission.
@@ -157,7 +183,7 @@ private:
 #endif
     void realignDesiredStateShadowWithAuthoritativeLocked();
     void clearPendingActuatorBatchLocked();
-    void stageFullActuatorState(const DesiredActuatorStateBitset &desiredSnapshot);
+    void stageFullActuatorState(const DesiredActuatorStateBitset &requested);
     void refreshPendingActuatorBatchStateLocked(bool restartSettleWindow = false, bool markNewMutation = false);
     void bumpActuatorCommandBatchRevisionLocked() noexcept;
     [[nodiscard]] auto sendSetStateCommand(const DesiredActuatorStateBitset &desiredSnapshot, std::uint8_t totalActuators) -> bool;
@@ -194,11 +220,33 @@ public:
 
     [[nodiscard]] auto sendJson(const char *buffer, std::size_t length) -> bool;
 
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    // Homie stages immediately on its own task. Only the MQTT loop can use
+    // the queued command's timestamp, captured before assembly and decoding.
+    [[nodiscard]] auto stageSingleActuatorCommand(std::uint8_t actuatorId, bool state, std::uint32_t receivedMs = millis()) -> bool;
+#else
     [[nodiscard]] auto stageSingleActuatorCommand(std::uint8_t actuatorId, bool state) -> bool;
+#endif
+
+    [[nodiscard]] auto stageQueuedActuatorCommand(std::uint8_t actuatorId, bool state) -> bool
+    {
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+        return this->stageSingleActuatorCommand(actuatorId, state, this->queuedCommandTimeMs);
+#else
+        return this->stageSingleActuatorCommand(actuatorId, state);
+#endif
+    }
 
     [[nodiscard]] auto stageDesiredPackedState(const JsonArrayConst &packedBytes) -> bool;
     [[nodiscard]] auto stageDesiredPackedStateBytes(const std::uint8_t *packedBytes, std::uint8_t packedByteCount) -> bool;
 
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    void setQueuedCommandTime(std::uint32_t receivedMs)
+    {
+        this->queuedCommandTimeMs = receivedMs;
+    }
+    void noteActuatorTransitions(const ActuatorStateMask &confirmed);
+#endif
     void processPendingActuatorBatch();
 
     void clearPendingActuatorBatch();

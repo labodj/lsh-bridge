@@ -31,13 +31,16 @@
 /**
  * @brief Callback for MQTT messages received on the '/set' topic for this node.
  * @details This function is triggered by Homie when a command is sent to this node.
- *          It validates the command and updates the bridge-side desired-state shadow
- *          so a short coalescing window can emit a single SET_STATE toward the controller.
+ *          A valid request enters the same arbitration path as raw MQTT writes.
+ *          The next controller state report is authoritative.
  * @param range The HomieRange object (not used here).
  * @param value The message payload, expected to be "true" or "false".
  */
 void LSHNode::handleSetCommand(const HomieRange &range, const String &value)
 {
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    const auto receivedMs = millis();
+#endif
     DP_CONTEXT();
     DPL("↑ ID: ", this->actuatorId, " | value: ", value.c_str());
     (void)range;
@@ -63,15 +66,24 @@ void LSHNode::handleSetCommand(const HomieRange &range, const String &value)
         return;
     }
 
-    const bool newState = (value == BOOL_TRUE_LITERAL);  // New state
-    if (!this->controllerSerialLink.stageSingleActuatorCommand(this->actuatorId, newState))
+    const bool newState = (value == BOOL_TRUE_LITERAL);
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    const bool consumed = this->controllerSerialLink.stageSingleActuatorCommand(this->actuatorId, newState, receivedMs);
+#else
+    const bool consumed = this->controllerSerialLink.stageSingleActuatorCommand(this->actuatorId, newState);
+#endif
+    if (!consumed)
     {
         this->controllerSerialLink.recordRejectedHomieCommand(ControllerSerialLink::HomieRejectedCommandReason::StageFailed);
         DPL("Failed to stage desired actuator state for this Homie node.");
         return;
     }
 
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+    Homie.getLogger() << "Received request to turn light " << (newState ? "on" : "off") << endl;
+#else
     Homie.getLogger() << "Command sent to turn light " << (newState ? "on" : "off") << endl;
+#endif
 }
 
 /**

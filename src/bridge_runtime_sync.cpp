@@ -133,6 +133,13 @@ void handleControllerStateMessage(ControllerSerialLink &controllerSerialLink,
         runtimeState.lastStateReceivedMs = now;
         runtimeState.refreshRequested = false;
         runtimeState.awaitingRefresh = false;
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+        // A fresh baseline after boot is not evidence that an output just switched.
+        if (changed && virtualDevice.isRuntimeSynchronized())
+        {
+            controllerSerialLink.noteActuatorTransitions(state.mask);
+        }
+#endif
         virtualDevice.applyAuthoritativeState(state.mask);
         controllerSerialLink.reconcileDesiredActuatorStatesFromAuthoritative();
         runtimeState.bootstrapPhase = BootstrapPhase::SYNCED;

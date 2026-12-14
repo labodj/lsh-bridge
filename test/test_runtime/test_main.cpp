@@ -278,6 +278,193 @@ void diagnosticsFitSmallProfiles()
     TEST_ASSERT_EQUAL(before + 2, published);
 }
 
+#if CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS == 105U
+void expectCommand(const char *json)
+{
+    StaticJsonDocument<256> doc;
+    TEST_ASSERT_FALSE(deserializeJson(doc, json));
+    HardwareSerial wire;
+    VirtualDevice device;
+    ControllerSerialLink sender{&wire, device};
+    TEST_ASSERT_TRUE(sender.sendJson(doc));
+    TEST_ASSERT_TRUE(wire.bytes == Serial2.bytes);
+}
+
+void spacesWritesWithoutBlockingOtherIds()
+{
+    LSHBridge bridge;
+    start(bridge);
+    constexpr auto on = R"({"p":13,"i":7,"s":1})";
+    constexpr auto off = R"({"p":13,"i":7,"s":0})";
+    constexpr auto all = R"({"p":12,"s":[1]})";
+    mqtt(on);
+    step(bridge, 200);
+    step(bridge, 250);
+    expectCommand(on);
+    mqtt(off);
+    mqtt(set);
+    step(bridge, 260);
+    step(bridge, 310);
+    expectCommand(set);  // ID 42 is free even though ID 7 comes first.
+    step(bridge, 354);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 355);
+    expectCommand(off);
+    mqtt(all);
+    step(bridge, 365);
+    step(bridge, 459);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 460);
+    expectCommand(all);
+    mqtt(set);
+    step(bridge, 470);
+    step(bridge, 564);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 565);
+    expectCommand(set);
+    step(bridge, 680);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+}
+
+void localChangeDiscardsConflictsOnlyOnThatOutput()
+{
+    LSHBridge bridge;
+    start(bridge);
+    constexpr auto off = R"({"p":13,"i":7,"s":0})";
+    mqtt(off);
+    mqtt(set);
+    step(bridge, 170);
+    uart(state);
+    step(bridge, 180);
+    step(bridge, 220);
+    expectCommand(set);
+    uart(state);  // Duplicate reports do not extend local priority.
+    step(bridge, 284);
+    mqtt(off);  // Arrived inside the window, processed after it.
+    step(bridge, 285);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 335);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 500);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+}
+
+void newCommandAtLocalDeadlineIsEligible()
+{
+    LSHBridge bridge;
+    start(bridge);
+    constexpr auto off = R"({"p":13,"i":7,"s":0})";
+    uart(state);
+    step(bridge, 180);
+    uart(state);
+    step(bridge, 284);
+    step(bridge, 285);
+    mqtt(off);
+    step(bridge, 285);
+    step(bridge, 335);
+    expectCommand(off);
+}
+
+void localPrioritySurvivesFragmentation()
+{
+    LSHBridge bridge;
+    start(bridge);
+    uart(state);
+    step(bridge, 200);
+    const auto payload = encode(R"({"p":13,"i":7,"s":0})");
+    const auto *bytes = reinterpret_cast<const uint8_t *>(payload.data());
+    const auto *topic = MqttTopicsBuilder::mqttInTopic.c_str();
+    Homie.onMsg({}, topic, bytes, 1, 0, payload.size());
+    step(bridge, 350);
+    Homie.onMsg({}, topic, bytes + 1, payload.size() - 1, 1, payload.size());
+    step(bridge, 360);
+    step(bridge, 420);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+}
+
+void localChangeProtectsOneBitOfAPackedCommand()
+{
+    LSHBridge bridge;
+    start(bridge);
+    mqtt(R"({"p":12,"s":[2]})");
+    step(bridge, 170);
+    uart(state);
+    step(bridge, 180);
+    mqtt(R"({"p":12,"s":[2]})");  // Do not restore the superseded bit.
+    step(bridge, 200);
+    step(bridge, 285);
+    expectCommand(R"({"p":12,"s":[3]})");
+    step(bridge, 500);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+}
+
+void ownFeedbackKeepsTheNextRemoteReversal()
+{
+    LSHBridge bridge;
+    start(bridge);
+    constexpr auto off = R"({"p":13,"i":42,"s":0})";
+    mqtt(set);
+    step(bridge, 170);
+    step(bridge, 220);
+    expectCommand(set);
+    mqtt(off);
+    step(bridge, 225);
+    uart(R"({"p":2,"s":[2]})");
+    step(bridge, 240);
+    step(bridge, 344);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 345);
+    expectCommand(off);
+}
+
+void redundantWriteCannotClaimALocalEdge()
+{
+    LSHBridge bridge;
+    start(bridge);
+    constexpr auto on = R"({"p":13,"i":7,"s":1})";
+    uart(state);
+    step(bridge, 180);
+    step(bridge, 285);
+    mqtt(on);
+    step(bridge, 290);
+    step(bridge, 340);
+    expectCommand(on);  // ID 7 was already on.
+    mqtt(on);
+    step(bridge, 345);
+    uart(R"({"p":2,"s":[2]})");  // Local OFF on 7 and ON on 42.
+    step(bridge, 350);
+    mqtt(R"({"p":12,"s":[1]})");  // Both positions are protected.
+    step(bridge, 360);
+    step(bridge, 455);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 600);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+}
+
+void bootDiscardsDeferredReversal()
+{
+    LSHBridge bridge;
+    start(bridge);
+    mqtt(set);
+    step(bridge, 200);
+    step(bridge, 250);
+    expectCommand(set);
+    mqtt(R"({"p":13,"i":42,"s":0})");
+    step(bridge, 260);
+    step(bridge, 310);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    uart(R"({"p":4})");
+    step(bridge, 315);
+    uart(base);
+    step(bridge, 320);
+    uart(state);
+    step(bridge, 330);
+    TEST_ASSERT_TRUE(bridge.isRuntimeSynchronized());
+    step(bridge, 400);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+}
+#endif
+
 void rejectsTruncatedDeviceName()
 {
     LSHBridge bridge;
@@ -320,5 +507,15 @@ int main()
     RUN_TEST(retryOnlyMissingDestinations);
     RUN_TEST(diagnosticsFitSmallProfiles);
     RUN_TEST(rejectsTruncatedDeviceName);
+#if CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS == 105U
+    RUN_TEST(spacesWritesWithoutBlockingOtherIds);
+    RUN_TEST(localChangeDiscardsConflictsOnlyOnThatOutput);
+    RUN_TEST(newCommandAtLocalDeadlineIsEligible);
+    RUN_TEST(localPrioritySurvivesFragmentation);
+    RUN_TEST(localChangeProtectsOneBitOfAPackedCommand);
+    RUN_TEST(ownFeedbackKeepsTheNextRemoteReversal);
+    RUN_TEST(redundantWriteCannotClaimALocalEdge);
+    RUN_TEST(bootDiscardsDeferredReversal);
+#endif
     return UNITY_END();
 }

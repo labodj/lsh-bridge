@@ -461,7 +461,7 @@ public:
     std::atomic<bool> mqttAssemblyResetPending{false};
     // Only the loop changes the session. Odd generations accept writes.
     std::atomic<std::uint32_t> writeSession{0U};
-    std::uint32_t assemblingSession = 0U;  //!< Owned by the MQTT callback.
+    MqttCommandOrigin assemblingOrigin{};  //!< Owned by the MQTT callback.
     std::uint16_t staleWrites = 0U;
     bool topologySaveAttempted = false;
     bool topologyRebootRequested = false;
@@ -1462,7 +1462,7 @@ public:
                 return TypedCommandResult::Invalid;
             }
 
-            return controllerSerialLink.stageSingleActuatorCommand(actuatorId, requestedState) ? TypedCommandResult::Handled
+            return controllerSerialLink.stageQueuedActuatorCommand(actuatorId, requestedState) ? TypedCommandResult::Handled
                                                                                                : TypedCommandResult::Invalid;
         }
 
@@ -1601,7 +1601,7 @@ public:
         {
             if (decodedCommand != nullptr && decodedCommand->shape == DecodedMqttCommandShape::SetSingleActuator)
             {
-                if (!controllerSerialLink.stageSingleActuatorCommand(decodedCommand->actuatorId, decodedCommand->state))
+                if (!controllerSerialLink.stageQueuedActuatorCommand(decodedCommand->actuatorId, decodedCommand->state))
                 {
                     DPL("Dropping invalid MQTT SET_SINGLE_ACTUATOR command decoded by the shallow parser.");
                 }
@@ -1869,11 +1869,14 @@ public:
                 return;
             }
 
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+            controllerSerialLink.setQueuedCommandTime(queuedCommand.origin.receivedMs);
+#endif
             // The queue stores raw bytes, but once the frame is dequeued it is safe
             // to reinterpret them as `const char*`: both the lightweight command-id
             // decode and any later full parse only read the contiguous payload bytes.
             processInboundMqttCommand(queuedCommand.source, reinterpret_cast<const char *>(queuedCommand.payload), queuedCommand.length,
-                                      queuedCommand.controllerSession);
+                                      queuedCommand.controllerSession());
             ++processedCommands;
 
             if (serial->available())
@@ -1905,7 +1908,10 @@ public:
         if (mqttAssemblyResetPending.exchange(false) || index == 0U)
         {
             mqttCommandAssembler.reset();
-            assemblingSession = writeSession.load();
+            assemblingOrigin = {writeSession.load()};
+#ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
+            assemblingOrigin.receivedMs = timeKeeper::getRealTime();
+#endif
         }
 
         if (std::strcmp(topic, MqttTopicsBuilder::mqttInTopic.c_str()) == 0)
@@ -1966,7 +1972,7 @@ public:
             return;
         }
 
-        if (!mqttCommandQueue.enqueue(source, mqttCommandAssembler.data(), total, assemblingSession))
+        if (!mqttCommandQueue.enqueue(source, mqttCommandAssembler.data(), total, assemblingOrigin))
         {
             mqttCommandQueue.recordDroppedCommand(source);
             DPL("Dropping MQTT command because the inbound bridge queue is full. "
