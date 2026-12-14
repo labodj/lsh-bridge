@@ -117,7 +117,7 @@ Homie dependency compiles its own translation units, so it must see the same con
 selector as `lsh-bridge`. The bridge rejects missing or legacy values at compile time.
 Use the Homie dependency declared by `lsh-bridge`; older manual pins may miss the v5
 description and property-retention behavior expected by the bridge. The current source
-pins `labodj/homie-v5` to `4.1.7` in
+pins `labodj/homie-v5` to `4.1.8` in
 [`library.json`](https://github.com/labodj/lsh-bridge/blob/main/library.json).
 
 The embedding firmware should list `ESP32Async/AsyncTCP@^3.5.0` directly in `lib_deps`.
