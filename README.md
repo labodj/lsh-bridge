@@ -1,67 +1,37 @@
-# Labo Smart Home · Bridge
+# Labo Smart Home Bridge
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp">
-  <img align="right" width="100" height="100" alt="" src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp">
+  <img align="right" width="84" height="84" alt="" src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp">
 </picture>
 
-[![PlatformIO Registry](https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg)](https://registry.platformio.org/libraries/labodj/lsh-bridge)
-[![CI](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&sort=semver)](https://github.com/labodj/lsh-bridge/releases/latest)
+The Bridge connects a wired home automation controller to your network. It runs on an
+ESP32, a small board with Wi-Fi. An app can then see when a wall button turns on a light
+and send a command to turn it off.
 
-**[Build the ESP32 on its own](#first-build)** ·
-[Optional launcher](https://github.com/labodj/labo-smart-home#quick-start) ·
-[Serial protocol](https://github.com/labodj/lsh-protocol)
+The controller runs [Labo Smart Home Core](https://github.com/labodj/lsh-core) or
+implements the [same serial protocol](https://github.com/labodj/lsh-protocol). The
+Bridge learns which buttons and relays are connected. Local switches keep working if the
+ESP32 loses Wi-Fi.
 
-An ESP32 Bridge exposes a compatible wired controller over Homie and MQTT. It learns the
-topology over serial. A local switch can keep working without the Bridge. Changing its
-relay assignment usually requires rebuilding just the Core.
-
-**Using the launcher?** In an existing installation, preview
-`python lsh-stack.pyz bridge add --dry-run`. Run `python lsh-stack.pyz bridge add` then
-`python lsh-stack.pyz setup`. To connect only one controller, pass its key to
-`bridge add`. The launcher keeps existing files and IDs in place.
-
-Before pairing, check [UART levels and wiring](#hardware-integration).
-[Upload and provision the ESP32](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge).
-Match its Device ID to the controller name. For `kitchen`, watch
-`homie/5/kitchen/$state` reach `ready`. With broker settings configured, the launcher
-can also check synchronization using `python lsh-stack.pyz bridge verify kitchen`.
-
-The `main` branch can move ahead of tagged releases. For downstream projects, prefer
-released tags unless you are intentionally testing coordinated unreleased work across
-the LSH repos.
-
-## What lsh-bridge Owns
-
-`lsh-bridge` is intentionally narrow:
-
-- it reads and writes the controller serial protocol
-- it rebuilds the MQTT and Homie model from controller `DEVICE_DETAILS`
-- it publishes controller state, events and bridge diagnostics
-- it coalesces actuator command bursts and preserves the scope of each write on the
-  controller
-- it keeps a validated controller topology cache in ESP32 NVS
-- it asks the controller to resync after boot, MQTT recovery or topology changes
-
-The bridge does not own physical I/O. Buttons, relays, indicators and local fallback
-remain controller responsibilities.
+**[Build the Bridge](#first-build)** ·
+[Expand a project](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#add-a-bridge-later)
+· [Choose a board](#use-another-esp32)
 
 ## What You Need
 
-For the documented bridge path:
+To compile the example, install [PlatformIO](https://platformio.org/install). It
+downloads the ESP32 toolchain with C++20 support. You can build the Bridge separately
+from the controller firmware.
 
-- PlatformIO
-- a C++20-compatible toolchain
-- an ESP32 board supported by `pioarduino/platform-espressif32`
-- a controller running `lsh-core` or an implementation of the same serial protocol
-- a hardware UART between controller and ESP32
-- a 5 V / 3.3 V level shifter when the controller UART is 5 V
-- an MQTT broker; the bridge publishes Homie v5 metadata from the controller topology
+For a working installation, add these three parts.
 
-The bridge is optimized for a static controller topology. It can recover from a changed
-topology, but topology changes are expected to come from controller firmware updates or
-reboots rather than from devices appearing dynamically at runtime.
+- A Wi-Fi board supported by `pioarduino/platform-espressif32`.
+- A [serial connection](#hardware-integration) between the controller and the ESP32.
+  Check the voltage levels before wiring. A 5 V controller needs a level shifter for the
+  ESP32's 3.3 V serial port.
+- An MQTT broker, the service that passes messages between the Bridge and your apps. The
+  Bridge describes the controller using the Homie 5 convention.
 
 ## First Build
 
@@ -75,23 +45,13 @@ platformio run -d examples/basic-homie-bridge -e release
 ```
 
 On success, find `firmware.bin` under `examples/basic-homie-bridge/.pio/build/release/`.
-CI builds the packaged example plus four checkout profiles covering every codec
-combination and the optimized build. Run **Actions → CI & Release → Run workflow** to
-include the zero-capacity build and the default profile on `stable`. Tags run the same
-full matrix. Manual runs only verify the project. Publication requires a version tag
-push.
-
-- `release`: conservative first build
-- `release_zero_capacity`: compile-check profile with no actuators or buttons
-- `release_aggressive`: more aggressive optimization profile
-- `release_json_serial`: JSON on the controller UART
-- `release_msgpack_mqtt`: MessagePack on serial and MQTT
-- `release_json_serial_msgpack_mqtt`: JSON on serial, MessagePack on MQTT
+This step builds the program and leaves the board untouched.
 
 Before pairing this binary with a controller,
 [match its name length, capacities and UART settings](https://github.com/labodj/lsh-bridge/blob/main/docs/compile-time-configuration.md#first-bring-up-baseline).
 The example accepts names up to seven characters, including `panel` and `kitchen`. Edit
-`platformio.ini` in the copy and rebuild. Optional profiles live in `profiles.ini`.
+`platformio.ini` in the copy and rebuild. Then follow the
+[first connection guide](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge).
 
 ### Use another ESP32
 
@@ -243,6 +203,10 @@ covers subsequent OTA updates.
 
 ## Documentation
 
+[![PlatformIO Registry](https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg)](https://registry.platformio.org/libraries/labodj/lsh-bridge)
+[![CI](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&sort=semver)](https://github.com/labodj/lsh-bridge/releases/latest)
+
 - [DOCS.md](https://github.com/labodj/lsh-bridge/blob/main/DOCS.md): repository
   documentation map
 - [docs/runtime-behavior.md](https://github.com/labodj/lsh-bridge/blob/main/docs/runtime-behavior.md):
@@ -325,6 +289,20 @@ dedicated loopback-only broker on a temporary port. No test connects to an insta
 broker.
 
 ## Maintainer Notes
+
+The example's `profiles.ini` contains the optional build profiles.
+
+- `release` is the starting profile.
+- `release_zero_capacity` checks compilation with no actuators or buttons.
+- `release_aggressive` uses more aggressive optimization.
+- `release_json_serial` uses JSON on the controller UART.
+- `release_msgpack_mqtt` uses MessagePack on serial and MQTT.
+- `release_json_serial_msgpack_mqtt` uses JSON on serial and MessagePack on MQTT.
+
+CI checks the packaged example, codec combinations and optimized build. Run **Actions →
+CI & Release → Run workflow** to include the zero-capacity build and the default profile
+on `stable`. A version tag runs the full matrix and starts publication. Manual runs only
+verify the project.
 
 Maintainer workflow notes live in
 [DOCS.md](https://github.com/labodj/lsh-bridge/blob/main/DOCS.md#maintainer-notes).
