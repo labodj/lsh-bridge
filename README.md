@@ -1,27 +1,21 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp">
-    <img width="96" height="96" alt="" src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp">
-  </picture><br>
-  Labo Smart Home Bridge
-</h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)"
+  srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp"
+><img width="96" height="96" alt=""
+  src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp"
+></picture><br>Labo Smart Home Bridge</h1>
 
 <p align="center">
-  <a href="https://homieiot.github.io/">
-    <img width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg">
-  </a>
+  <a href="https://homieiot.github.io/"><img
+    width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg"></a>
 </p>
 
 <p align="center">
-  <a href="https://registry.platformio.org/libraries/labodj/lsh-bridge">
-    <img alt="PlatformIO Registry" src="https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg">
-  </a>
-  <a href="https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml">
-    <img alt="CI" src="https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main">
-  </a>
-  <a href="https://github.com/labodj/lsh-bridge/releases/latest">
-    <img alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&amp;sort=semver">
-  </a>
+  <a href="https://registry.platformio.org/libraries/labodj/lsh-bridge"><img
+    alt="PlatformIO Registry" src="https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg"></a>
+  <a href="https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml"><img
+    alt="CI" src="https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/labodj/lsh-bridge/releases/latest"><img
+    alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&amp;sort=semver"></a>
 </p>
 
 **See a light turn on in your app when someone presses the wall button.** The Bridge
