@@ -16,10 +16,6 @@ on:
       coordinator_ref:
         description: "Optional labo-smart-home-coordinator revision for replay"
         type: string
-      require_current:
-        description: "Verify every consumer has adopted this revision"
-        type: boolean
-        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,6 +43,7 @@ jobs:
 
       - name: Check canonical examples, schema and serial frames
         run: |
+          c++ --version
           python -m pip install -r tests/requirements.txt
           python -m unittest discover -s tests
 
@@ -70,7 +67,10 @@ jobs:
       - name: Lint Markdown
         run: npx --yes markdownlint-cli2@0.24.2
 
+  # The public protocol is usable independently. Compare concrete consumers
+  # on request, without making their default branches prerequisites for a release.
   cross-repo-protocol-drift:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -108,21 +108,15 @@ jobs:
           python-version: "3.12"
 
       - name: Verify consumer input and output hashes
-        env:
-          REQUIRE_CURRENT: ${{ inputs.require_current }}
         run: |
           for repo in lsh-core lsh-bridge labo-smart-home-coordinator; do
             echo "$repo $(git -C "$repo" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           done
-          args=()
-          if [[ "$REQUIRE_CURRENT" != "true" ]]; then args+=(--allow-previous); fi
-          python lsh-protocol/tools/check_consumer_drift.py "${args[@]}"
+          python lsh-protocol/tools/check_consumer_drift.py
 
   release:
-    needs:
-      - validate-protocol
-      - cross-repo-protocol-drift
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: validate-protocol
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -1,4 +1,9 @@
-# LSH Protocol
+# Labo Smart Home · Protocol
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/lsh-protocol/main/assets/lsh-protocol-dark.webp">
+  <img align="right" width="100" height="100" alt="" src="https://raw.githubusercontent.com/labodj/lsh-protocol/main/assets/lsh-protocol.webp">
+</picture>
 
 [![Build Status](https://github.com/labodj/lsh-protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/labodj/lsh-protocol/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-protocol?display_name=tag&sort=semver)](https://github.com/labodj/lsh-protocol/releases/latest)
@@ -85,6 +90,9 @@ For a practical reading path:
 
 - `shared/lsh_protocol.json`
   The compact protocol specification. Edit this when the wire contract changes.
+- [`shared/frame_reader.hpp`](https://github.com/labodj/lsh-protocol/blob/main/shared/frame_reader.hpp)
+  The reference ArduinoJson adapter. Core and Bridge ship local copies generated
+  by their update command. Other implementations can use any compatible decoder.
 - `shared/lsh_protocol_golden_payloads.json`
   Human-readable examples plus `wireVectors` with logical payload, raw MQTT MsgPack
   and escaped UART bytes (hex). The native core receiver, native bridge writers and
@@ -247,17 +255,25 @@ python3 tools/generate_lsh_protocol.py --check
 To replay the examples against the schema and an independent MsgPack implementation,
 install the pinned dependencies with `python -m pip install -r tests/requirements.txt`
 in your test environment and run
-`python -m unittest discover -s tests`.
+`python -m unittest discover -s tests`. With a C++20 host compiler available,
+this also compiles both sets of generated constants and compares the static
+payloads with independent JSON and MessagePack encoders. The test uses a host
+array in place of ETL. Firmware builds cover the target libraries.
 
-CI also checks generated protocol files in the public consumer repositories
-(`lsh-core`, `lsh-bridge`, and `labo-smart-home-coordinator`) and verifies their
-hashes against `shared/lsh_protocol_manifest.json`. During an upstream release,
-each consumer must match one complete canonical revision (current or immediately
-previous), including its vendored inputs and generated output bytes. After updating
-the three subtrees, dispatch CI with `require_current` enabled or run
-`python tools/check_consumer_drift.py` in a workspace containing all three repos.
-The CI summary records the consumer commits. Enter those SHAs as `core_ref`,
-`bridge_ref`, and `coordinator_ref` in a manual run to replay the same comparison.
+The regular CI runs independently. It builds every output from this repository
+and checks the schema, golden payloads and wire framing. For a third-party decoder,
+start with the golden payloads and use the schema for the decoded data. You can
+implement the protocol without this generator or any other LSH project.
+
+To check the three official consumers together, run
+`python tools/check_consumer_drift.py` from this checkout with all three siblings
+present, or run the manual comparison in CI. The summary records the
+consumer commits. Enter those SHAs as `core_ref`, `bridge_ref` and `coordinator_ref`
+to repeat the comparison. The check verifies the vendored inputs and generated
+outputs against `shared/lsh_protocol_manifest.json`.
+
+Each comparison uses the exact manifest from this checkout. Consumers can adopt a
+new revision independently. The manual check reports which files still differ.
 
 Generate outputs for the public consumers:
 
@@ -275,7 +291,9 @@ python3 tools/generate_lsh_protocol.py \
 Target meanings:
 
 - `shared-doc` writes the generated Markdown reference.
-- `core` writes C++ headers for `lsh-core`.
+- `core` writes C++ headers and `tools/lsh_static_config/protocol_manifest.py`
+  for `lsh-core`. The packaged TOML generator imports the wire major, command
+  IDs and framing bytes directly. Both languages use the same source values.
 - `bridge` writes C++ headers for `lsh-bridge`.
 - `coordinator` writes TypeScript protocol constants for the standalone
   coordinator package.
@@ -322,6 +340,4 @@ decoding. Both firmware receivers replay them.
 
 The manifest hashes the generator separately from the wire specification.
 A comment-only change can therefore produce a new manifest with the same
-`specRevision`. During a coordinated update `--allow-previous` accepts only
-the immediately preceding complete manifest. Run the default strict check
-after refreshing all three consumers.
+`specRevision`.
