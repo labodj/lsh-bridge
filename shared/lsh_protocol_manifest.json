@@ -2,6 +2,18 @@
   "consumerArtifacts": [
     {
       "consumer": "lsh-core",
+      "path": "lsh-core/src/communication/frame_reader.hpp",
+      "sha256": "d90a227f6ab63efebaa1cabda61a33bbda8aa66d0def8fc3e03d38023e60f026",
+      "target": "core"
+    },
+    {
+      "consumer": "lsh-core",
+      "path": "lsh-core/tools/lsh_static_config/protocol_manifest.py",
+      "sha256": "16932c62df21393546504dd10d68f9e76c3f2d126c6adb50faabc903cea1d77a",
+      "target": "core"
+    },
+    {
+      "consumer": "lsh-core",
       "path": "lsh-core/src/communication/constants/protocol.hpp",
       "sha256": "a8f8f9e31cc2509eb1f0429f37f73b8f23ad25879af8c3ba92a994e0075cc1dd",
       "target": "core"
@@ -17,6 +29,12 @@
       "path": "lsh-core/src/communication/constants/static_payloads.hpp",
       "sha256": "7435f6d36fedc5d0474ff43bb9a01430ca7954cd324a643e4fd32bab80b0ff0c",
       "target": "core"
+    },
+    {
+      "consumer": "lsh-bridge",
+      "path": "lsh-bridge/src/communication/frame_reader.hpp",
+      "sha256": "d90a227f6ab63efebaa1cabda61a33bbda8aa66d0def8fc3e03d38023e60f026",
+      "target": "bridge"
     },
     {
       "consumer": "lsh-bridge",
@@ -54,9 +72,13 @@
     }
   ],
   "inputs": {
+    "frameReader": {
+      "path": "shared/frame_reader.hpp",
+      "sha256": "d90a227f6ab63efebaa1cabda61a33bbda8aa66d0def8fc3e03d38023e60f026"
+    },
     "generator": {
       "path": "tools/generate_lsh_protocol.py",
-      "sha256": "51c45ddc36321273e3a422245a12af325b4dd287320b2453e54652936a1998b9"
+      "sha256": "9d005eb961b7463e7e9fbad201daabea5ea03d1c09e1e21387238287c8165044"
     },
     "goldenPayloads": {
       "path": "shared/lsh_protocol_golden_payloads.json",

@@ -1,6 +1,7 @@
 {
   "config": {
     "MD013": false,
+    "MD033": { "allowed_elements": ["picture", "source", "img"] },
   },
   "globs": ["README.md", "DOCS.md", "docs/**/*.md", "shared/**/*.md"],
 }
