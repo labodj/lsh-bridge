@@ -1,18 +1,23 @@
 cff-version: 1.2.0
-message: "If you use or reference lsh-bridge, please cite it using the metadata below."
-title: "lsh-bridge"
+message: "If you use Labo Smart Home Bridge in your work, please cite this release."
+title: "Labo Smart Home Bridge"
 type: software
+version: "2.0.0"
+date-released: "2026-12-16"
 authors:
   - family-names: "Labardi"
     given-names: "Jacopo"
 repository-code: "https://github.com/labodj/lsh-bridge"
-url: "https://github.com/labodj/lsh-bridge"
 license: "Apache-2.0"
-abstract: "Reusable ESP32 bridge runtime for the LSH ecosystem, connecting serial controllers to MQTT and Homie."
+repository-artifact: "https://registry.platformio.org/libraries/labodj/lsh-bridge"
+abstract: >-
+  ESP32 firmware that reads the configuration and state of a wired controller over a
+  serial link. It exposes buttons and relays through Homie 5 and exchanges commands
+  and events over MQTT.
 keywords:
-  - esp32
-  - mqtt
-  - homie
-  - embedded
-  - smart-home
-  - lsh
+  - ESP32
+  - serial communication
+  - MQTT
+  - Homie 5
+  - home automation
+  - PlatformIO

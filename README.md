@@ -1,18 +1,37 @@
-# Labo Smart Home Bridge
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp">
+    <img width="96" height="96" alt="" src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp">
+  </picture><br>
+  Labo Smart Home Bridge
+</h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp">
-  <img align="right" width="84" height="84" alt="" src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp">
-</picture>
+<p align="center">
+  <a href="https://homieiot.github.io/">
+    <img width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg">
+  </a>
+</p>
 
-The Bridge connects a wired home automation controller to your network. It runs on an
-ESP32, a small board with Wi-Fi. An app can then see when a wall button turns on a light
-and send a command to turn it off.
+<p align="center">
+  <a href="https://registry.platformio.org/libraries/labodj/lsh-bridge">
+    <img alt="PlatformIO Registry" src="https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg">
+  </a>
+  <a href="https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml">
+    <img alt="CI" src="https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main">
+  </a>
+  <a href="https://github.com/labodj/lsh-bridge/releases/latest">
+    <img alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&amp;sort=semver">
+  </a>
+</p>
 
-The controller runs [Labo Smart Home Core](https://github.com/labodj/lsh-core) or
-implements the [same serial protocol](https://github.com/labodj/lsh-protocol). The
-Bridge learns which buttons and relays are connected. Local switches keep working if the
-ESP32 loses Wi-Fi.
+**See a light turn on in your app when someone presses the wall button.** The Bridge
+connects a wired controller to Wi-Fi through an ESP32. The wall button keeps working if
+Wi-Fi goes down.
+
+The Bridge learns the buttons and relays from
+[Labo Smart Home Core](https://github.com/labodj/lsh-core) or any controller that speaks
+the [same serial protocol](https://github.com/labodj/lsh-protocol). It describes them to
+other apps using Homie 5 over MQTT.
 
 **[Build the Bridge](#first-build)** ·
 [Expand a project](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#add-a-bridge-later)
@@ -121,39 +140,25 @@ to verify that the UART link is synchronized and read the first relay state.
 
 ## Hardware Integration
 
-In the public panel pattern, the ESP32 bridge is paired one-to-one with the controller:
+In the
+[reference panel](https://github.com/labodj/labo-smart-home/blob/main/HARDWARE_OVERVIEW.md#installation-pattern),
+each controller has its own ESP32. They exchange data over a hardware serial port
+(UART). The Controllino uses 5 V logic and the ESP32 uses 3.3 V, so a level shifter sits
+between the two. The panel guide shows the power supplies and common ground.
 
-```text
-12/24 VDC supply
-        |
-        +-------------------------------> Controllino / lsh-core
-        |
-        +--> 5 V buck converter -------> ESP32 / lsh-bridge
+## How it works
 
-Controller TTL UART
-        |
-        +--> 5 V / 3.3 V level shifter --> ESP32 UART
+The Core controls the light locally. The Bridge reads the controller state over serial
+and sends it to an MQTT broker. A command from an app travels back over the same
+connection.
 
-Common ground shared by controller, buck converter, level shifter and ESP32.
-```
+<picture>
+  <source media="(max-width: 640px)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home/main/assets/how-it-works-mobile.webp">
+  <img src="https://raw.githubusercontent.com/labodj/labo-smart-home/main/assets/how-it-works.webp"
+    alt="The Core switches a light locally. The optional Bridge adds MQTT.">
+</picture>
 
-The bridge usually talks to the controller over a hardware UART rather than USB. On
-Controllino-style panels, the controller side is 5 V logic and the ESP32 side is 3.3 V
-logic, so the UART path needs a proper level shifter.
-
-For panel-level power and wiring context, read the
-[Labo Smart Home hardware overview](https://github.com/labodj/labo-smart-home/blob/main/HARDWARE_OVERVIEW.md).
-
-## Runtime Shape
-
-```text
-+-------------+    serial    +------------+    MQTT    +--------------+
-| lsh-core    | <----------> | lsh-bridge | <--------> | coordinator  |
-| controller  |              | ESP32      |            | or Node-RED  |
-+-------------+              +------------+            +--------------+
-```
-
-Runtime rules:
+### Bridge behavior
 
 - the controller remains authoritative for actuator state
 - the bridge caches only validated topology, never runtime actuator state
@@ -202,10 +207,6 @@ device-specific USB commands. Once it has joined Wi-Fi and MQTT, the
 covers subsequent OTA updates.
 
 ## Documentation
-
-[![PlatformIO Registry](https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg)](https://registry.platformio.org/libraries/labodj/lsh-bridge)
-[![CI](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&sort=semver)](https://github.com/labodj/lsh-bridge/releases/latest)
 
 - [DOCS.md](https://github.com/labodj/lsh-bridge/blob/main/DOCS.md): repository
   documentation map
