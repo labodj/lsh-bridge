@@ -1,24 +1,32 @@
-# lsh-bridge: ESP32 Bridge for Labo Smart Home
+# Labo Smart Home · Bridge
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp">
+  <img align="right" width="100" height="100" alt="" src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp">
+</picture>
 
 [![PlatformIO Registry](https://badges.registry.platformio.org/packages/labodj/library/lsh-bridge.svg)](https://registry.platformio.org/libraries/labodj/lsh-bridge)
 [![CI](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/labodj/lsh-bridge/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/labodj/lsh-bridge?display_name=tag&sort=semver)](https://github.com/labodj/lsh-bridge/releases/latest)
 
-**[Start with Labo Smart Home](https://github.com/labodj/labo-smart-home#quick-start)**
-· [Command reference](https://github.com/labodj/labo-smart-home/blob/main/COMMANDS.md)
+**[Build the ESP32 on its own](#first-build)** ·
+[Optional launcher](https://github.com/labodj/labo-smart-home#quick-start) ·
+[Serial protocol](https://github.com/labodj/lsh-protocol)
 
-Add an ESP32 bridge when you want to see or control a wired controller over MQTT. Local
-switching works without a bridge. The launcher installs this library automatically.
+An ESP32 Bridge exposes a compatible wired controller over Homie and MQTT. It learns the
+topology over serial. A local switch can keep working without the Bridge. Changing its
+relay assignment usually requires rebuilding just the Core.
 
-**Connect your first pair.** Check [UART levels and wiring](#hardware-integration)
-before connecting the boards.
+**Using the launcher?** In an existing installation, preview
+`python lsh-stack.pyz bridge add --dry-run`. Run `python lsh-stack.pyz bridge add` then
+`python lsh-stack.pyz setup`. To connect only one controller, pass its key to
+`bridge add`. The launcher keeps existing files and IDs in place.
+
+Before pairing, check [UART levels and wiring](#hardware-integration).
 [Upload and provision the ESP32](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge).
-Enter Wi-Fi and broker settings and match its Device ID to the controller name. For the
-starter, watch `homie/5/panel/$state` reach `ready`.
-
-With the built-in broker settings and uv, run `python lsh-stack.pyz bridge verify panel`
-from the installation. Expect a synchronized controller and matching Homie states. For a
-standalone project see [First build](#first-build).
+Match its Device ID to the controller name. For `kitchen`, watch
+`homie/5/kitchen/$state` reach `ready`. With broker settings configured, the launcher
+can also check synchronization using `python lsh-stack.pyz bridge verify kitchen`.
 
 The `main` branch can move ahead of tagged releases. For downstream projects, prefer
 released tags unless you are intentionally testing coordinated unreleased work across
@@ -46,7 +54,7 @@ For the documented bridge path:
 - PlatformIO
 - a C++20-compatible toolchain
 - an ESP32 board supported by `pioarduino/platform-espressif32`
-- a controller running `lsh-core`
+- a controller running `lsh-core` or an implementation of the same serial protocol
 - a hardware UART between controller and ESP32
 - a 5 V / 3.3 V level shifter when the controller UART is 5 V
 - an MQTT broker; the bridge publishes Homie v5 metadata from the controller topology
@@ -57,15 +65,21 @@ reboots rather than from devices appearing dynamically at runtime.
 
 ## First Build
 
-To build the library example, open a terminal at the root of an
-[`lsh-bridge` checkout](https://github.com/labodj/lsh-bridge) and run:
+Copy the
+[example folder](https://github.com/labodj/lsh-bridge/tree/main/examples/basic-homie-bridge),
+open it in PlatformIO and select **Build**. You can compile without hardware, a broker
+or other LSH checkouts. From the repository root, run
 
 ```bash
 platformio run -d examples/basic-homie-bridge -e release
 ```
 
 On success, find `firmware.bin` under `examples/basic-homie-bridge/.pio/build/release/`.
-The example also keeps CI-backed variants for codec and optimization coverage:
+CI builds the packaged example plus four checkout profiles covering every codec
+combination and the optimized build. Run **Actions → CI & Release → Run workflow** to
+include the zero-capacity build and the default profile on `stable`. Tags run the same
+full matrix. Manual runs only verify the project. Publication requires a version tag
+push.
 
 - `release`: conservative first build
 - `release_zero_capacity`: compile-check profile with no actuators or buttons
@@ -76,8 +90,16 @@ The example also keeps CI-backed variants for codec and optimization coverage:
 
 Before pairing this binary with a controller,
 [match its name length, capacities and UART settings](https://github.com/labodj/lsh-bridge/blob/main/docs/compile-time-configuration.md#first-bring-up-baseline).
-The standalone example allows 4 characters for the name. The launcher generates the
-matching limit for its starter device, `panel`.
+The example accepts names up to seven characters, including `panel` and `kitchen`. Edit
+`platformio.ini` in the copy and rebuild. Optional profiles live in `profiles.ini`.
+
+### Use another ESP32
+
+In the example's `platformio.ini` set `board` to the PlatformIO ID of your Wi-Fi board.
+Match `CONFIG_ARDCOM_SERIAL_RX_PIN` and `CONFIG_ARDCOM_SERIAL_TX_PIN` to its wiring. The
+values in this example are for `esp32dev`. For a launcher project use
+[the board and pin settings](https://github.com/labodj/labo-smart-home/blob/main/STACK_CONFIG.md#choose-an-esp32)
+in `lsh_stack.toml` instead.
 
 ## Embed the Library
 
@@ -85,9 +107,9 @@ Install from the PlatformIO Registry:
 
 ```ini
 lib_deps =
-    ESP32Async/AsyncTCP@^3.5.0
-    labodj/homie-v5@4.1.8
-    labodj/lsh-bridge@^1.9.10
+    ESP32Async/AsyncTCP@3.6.1
+    labodj/homie-v5@4.2.0
+    labodj/lsh-bridge@2.0.0
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
@@ -101,18 +123,7 @@ and deployment policy. A minimal Arduino entry point looks like this:
 #include <Arduino.h>
 #include <lsh_bridge.hpp>
 
-namespace {
-
-lsh::bridge::BridgeOptions makeBridgeOptions() {
-  lsh::bridge::BridgeOptions options;
-  options.serial = &Serial2;
-  options.disableLedFeedback = true;
-  return options;
-}
-
-lsh::bridge::LSHBridge bridge(makeBridgeOptions());
-
-}  // namespace
+lsh::bridge::LSHBridge bridge;
 
 void setup() {
   bridge.begin();
@@ -123,10 +134,11 @@ void loop() {
 }
 ```
 
-Leaving `BridgeOptions::serial` unset resolves to `Serial2`. By default, the bridge also
-disables Homie LED feedback, keeps ESP32 Wi-Fi modem sleep disabled and uses
-build-driven logging. Set the options explicitly when you want the firmware entry point
-to document those choices.
+The library selects `Serial2` on chips with at least three high-performance UARTs and
+`Serial1` otherwise. This leaves UART0 available and avoids assigning the controller to
+a low-power UART with restricted pin routing. To use another hardware port, set
+`BridgeOptions::serial` explicitly. The defaults disable Homie LED feedback and ESP32
+Wi-Fi modem sleep. Build settings control logging.
 
 The full example lives in
 [examples/basic-homie-bridge](https://github.com/labodj/lsh-bridge/tree/main/examples/basic-homie-bridge).
@@ -221,12 +233,11 @@ launcher adds the generated PlatformIO configuration for you. From the installat
 directory, build the starter profile with:
 
 ```bash
-platformio run -d bridge -e bridge_littlefs
+platformio run -d bridge -e bridge_release
 ```
 
-Bridges with the same profile share a binary. For a particular device's first USB
-upload, open its instructions in `generated/README.generated.md`. Once it has joined
-Wi-Fi and MQTT, the
+Bridges with the same profile share a binary. Use `python lsh-stack.pyz commands` to see
+device-specific USB commands. Once it has joined Wi-Fi and MQTT, the
 [bridge upload guide](https://github.com/labodj/labo-smart-home/blob/main/STACK_CONFIG.md#bridge-uploads)
 covers subsequent OTA updates.
 
@@ -248,19 +259,19 @@ Validated baseline:
 - ESP32
 - Arduino framework
 - `pioarduino/platform-espressif32`
-- Homie convention v5 through `labodj/homie-v5` 4.1.8 and its maintained
+- Homie convention v5 through `labodj/homie-v5` 4.2.0 and its maintained
   `bertmelis/espMqttClient` backend
 
 Recommended PlatformIO platform:
 
 ```ini
-platform = https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
+platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip
 framework = arduino
 board = esp32dev
 ```
 
-`stable` is a moving platform alias. Validate every `lsh-bridge` release against the
-current platform before deployment.
+The example pins its build platform. CI also checks the moving `stable` alias with the
+checkout, so platform changes can be tested independently.
 
 OTA updates only the application image (`firmware.bin`). It does not update bootloader,
 partition table or other full-flash artifacts. If the ESP32 platform update changes

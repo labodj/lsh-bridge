@@ -313,15 +313,24 @@ void writeJsonUint8(lsh::bridge::communication::FixedBufferWriter &writer, std::
     return clickableId != 0U && correlationId != 0U;
 }
 
-/**
- * @brief Resolve the UART used by the bridge runtime.
- *
- * @param serial user-supplied UART pointer, or `nullptr` to select the default UART.
- * @return HardwareSerial* selected UART instance for the bridge/controller link.
- */
+// Arduino accepts digital pin numbers. Only compare against the SoC mask
+// when the board uses GPIO numbering directly.
+using constants::controllerSerial::ARDCOM_SERIAL_RX_PIN;
+using constants::controllerSerial::ARDCOM_SERIAL_TX_PIN;
+static_assert(ARDCOM_SERIAL_RX_PIN != ARDCOM_SERIAL_TX_PIN, "Choose distinct Bridge RX and TX pins.");
+#if defined(ESP32) && (!defined(BOARD_HAS_PIN_REMAP) || defined(BOARD_USES_HW_GPIO_NUMBERS))
+static_assert(digitalPinIsValid(ARDCOM_SERIAL_RX_PIN), "Bridge RX is not a valid input on this chip.");
+static_assert(digitalPinCanOutput(ARDCOM_SERIAL_TX_PIN), "Bridge TX must be an output-capable pin on this chip.");
+#endif
+
 [[nodiscard]] auto resolveSerial(HardwareSerial *serial) -> HardwareSerial *
 {
+    // Leave the console alone. A third UART may be low-power with fixed pins.
+#if defined(SOC_UART_HP_NUM) && SOC_UART_HP_NUM < 3
+    return serial != nullptr ? serial : &Serial1;
+#else
     return serial != nullptr ? serial : &Serial2;
+#endif
 }
 
 /**
@@ -1167,8 +1176,8 @@ public:
     }
 
     /**
-     * @brief Flushes pending authoritative state changes to MQTT after a short
-     * settle window.
+     * @brief Publish after a quiet interval. Cap the wait at four intervals so
+     * continuous changes cannot starve the MQTT and Homie mirrors.
      */
     void processPendingStatePublishes()
     {

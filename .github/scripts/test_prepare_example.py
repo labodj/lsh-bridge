@@ -21,6 +21,16 @@ class PrepareExampleTest(unittest.TestCase):
                         prepare_example(source, destination, source)
                     self.assertFalse(destination.exists())
 
+    def test_only_the_ci_copy_tracks_stable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = EXAMPLE.parents[1]
+            consumer = Path(tmp) / "consumer"
+            prepare_example(EXAMPLE, consumer, checkout, stable=True)
+            ini = (consumer / "platformio.ini").read_text(encoding="utf-8")
+            self.assertIn(f"lsh-bridge=symlink://{checkout}", ini)
+            self.assertIn("/download/stable/platform-espressif32.zip", ini)
+            self.assertNotIn("/download/stable/", (EXAMPLE / "platformio.ini").read_text())
+
     def test_archive_path_preserves_spaces(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "tested library.tar.gz"

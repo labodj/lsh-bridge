@@ -22,20 +22,8 @@
 
 #include <lsh_bridge.hpp>
 
-namespace
-{
-
-lsh::bridge::BridgeOptions makeBridgeOptions()
-{
-    lsh::bridge::BridgeOptions options;
-    options.serial = &Serial2;
-    options.disableLedFeedback = true;
-    return options;
-}
-
-lsh::bridge::LSHBridge bridge(makeBridgeOptions());
-
-}  // namespace
+// The library selects a hardware UART. Set the two pins in platformio.ini.
+lsh::bridge::LSHBridge bridge;
 
 void setup()
 {

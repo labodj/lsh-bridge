@@ -89,10 +89,10 @@ static constexpr const std::uint8_t MQTT_MAX_COMMANDS_PER_LOOP =
 
 #ifndef CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS
 static constexpr const std::uint32_t ACTUATOR_COMMAND_SETTLE_INTERVAL_MS =
-    50U;  //!< Quiet window used to coalesce bursts of actuator commands into one SET_STATE.
+    50U;  //!< Coalesce repeated writes per ID. Only a full-state request replaces the entire batch.
 #else
 static constexpr const std::uint32_t ACTUATOR_COMMAND_SETTLE_INTERVAL_MS =
-    CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS;  //!< Quiet window used to coalesce bursts of actuator commands into one SET_STATE.
+    CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS;  //!< Coalesce repeated writes per ID. Only a full-state request replaces the entire batch.
 #endif  // CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS
 
 #ifndef CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS

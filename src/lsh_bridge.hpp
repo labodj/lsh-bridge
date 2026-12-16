@@ -67,8 +67,8 @@ enum class LoggingMode : std::uint8_t
  */
 struct BridgeOptions
 {
-    HardwareSerial *serial = nullptr;                                  //!< UART used for the controller link. `nullptr` selects `Serial2`.
-    bool disableLedFeedback = true;                                    //!< Disable Homie LED feedback by default.
+    HardwareSerial *serial = nullptr;  //!< Override the controller UART. By default use HP Serial2 if available, else Serial1.
+    bool disableLedFeedback = true;    //!< Disable Homie LED feedback by default.
     bool disableResetTrigger = detail::DEFAULT_DISABLE_RESET_TRIGGER;  //!< Disable Homie's physical reset trigger.
     bool disableWifiSleep = true;                                      //!< Disable ESP32 Wi-Fi modem sleep by default.
     LoggingMode loggingMode = LoggingMode::AutoFromBuild;              //!< Runtime logging policy.

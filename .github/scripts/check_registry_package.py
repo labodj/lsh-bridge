@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 REQUIRED_FILES = {
     "docs/runtime-behavior.md",
     "examples/basic-homie-bridge/platformio.ini",
+    "examples/basic-homie-bridge/profiles.ini",
+    "examples/basic-homie-bridge/README.md",
     "src/lsh_bridge.hpp",
     "tools/mqtt_diagnostics.py",
 }

@@ -19,9 +19,14 @@ env:
 
 jobs:
   quality:
+    permissions:
+      contents: read
+      actions: read
     outputs:
       docs-only: ${{ steps.changes.outputs.docs-only }}
+      profiles: ${{ steps.changes.outputs.profiles }}
       toolchain-key: ${{ steps.platform.outputs.cache-key }}
+      main-inputs: ${{ steps.observation.outputs.inputs }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -52,6 +57,14 @@ jobs:
             docs=true
           fi
           echo "docs-only=$docs" >> "$GITHUB_OUTPUT"
+
+          # The installed registry archive also builds the default release. Cover
+          # every UART/MQTT pair and the LTO stack budget on ordinary changes.
+          profiles=(release_aggressive release_json_serial release_msgpack_mqtt release_json_serial_msgpack_mqtt)
+          if [[ $GITHUB_REF_TYPE == tag || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            profiles+=(release release_zero_capacity)
+          fi
+          echo "profiles=$(jq -cn --args '$ARGS.positional' "${profiles[@]}")" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -101,9 +114,25 @@ jobs:
       - name: Validate generated protocol artifacts
         run: python3 tools/update_lsh_protocol.py --check
 
+      - name: Compare with the last successful push for this tag
+        if: github.ref_type == 'tag'
+        id: observation
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Informational only. Even an exact match never skips a firmware build.
+          actions="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [[ -n "$run" ]]; then
+            inputs=$(gh api "$actions/runs/$run/artifacts" --jq '[.artifacts[] | select(.expired == false) | .name] | @json')
+            echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Identify the stable PlatformIO toolchain for the cache
         if: steps.changes.outputs.docs-only != 'true'
         id: platform
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -121,13 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env:
-          - release
-          - release_zero_capacity
-          - release_aggressive
-          - release_json_serial
-          - release_msgpack_mqtt
-          - release_json_serial_msgpack_mqtt
+        env: ${{ fromJSON(needs.quality.outputs.profiles) }}
 
     steps:
       - name: Checkout repository
@@ -140,6 +163,7 @@ jobs:
 
       - name: Restore PlatformIO packages
         id: pio-cache
+        if: needs.quality.outputs.toolchain-key != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -150,25 +174,63 @@ jobs:
       - name: Install PlatformIO
         run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
 
-      - name: Build public example
+      - name: Build the checkout on stable
+        id: build
+        env:
+          PROFILE: ${{ matrix.env }}
+          TOOLCHAIN: ${{ needs.quality.outputs.toolchain-key }}
         run: |
           set -eu
           example="$RUNNER_TEMP/bridge-example"
-          python3 .github/scripts/prepare_example.py "$example" "$GITHUB_WORKSPACE"
-          if [ "${{ matrix.env }}" = release_aggressive ]; then
+          python3 .github/scripts/prepare_example.py "$example" "$GITHUB_WORKSPACE" --stable
+          if [[ "$PROFILE" = release_aggressive ]]; then
             export PLATFORMIO_BUILD_FLAGS="-DHOMIE_PENDING_MQTT_MESSAGE_PREALLOCATED=1"
             export PLATFORMIO_EXTRA_SCRIPTS="post:$GITHUB_WORKSPACE/.github/scripts/stack_usage_flags.py"
           fi
-          platformio run -d "$example" -e "${{ matrix.env }}"
+          platformio run -d "$example" -e "$PROFILE"
 
-          if [ "${{ matrix.env }}" = release_aggressive ]; then
-            python3 .github/scripts/check_stack_usage.py "$example/.pio/build/release_aggressive"
+          if [[ "$PROFILE" = release_aggressive ]]; then
+            python3 .github/scripts/check_stack_usage.py "$example/.pio/build/$PROFILE"
+          fi
+          python3 .github/scripts/report_firmware_dependencies.py "$example/.pio/libdeps/$PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "$GITHUB_SHA $PROFILE $TOOLCHAIN"
+            sha256sum .github/workflows/ci.yml "$example"/{platformio,profiles}.ini | sed 's/ .*//'
+            platformio pkg list -d "$example" -e "$PROFILE"
+          } > "$RUNNER_TEMP/inputs.txt"
+          cat "$RUNNER_TEMP/inputs.txt" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$TOOLCHAIN" ]]; then
+            digest=$(sha256sum "$RUNNER_TEMP/inputs.txt")
+            echo "name=$PROFILE-${digest%% *}" >> "$GITHUB_OUTPUT"
           fi
 
-          python3 .github/scripts/report_firmware_dependencies.py "$example/.pio/libdeps/${{ matrix.env }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save input list for a possible tag
+        if:
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.build.outputs.name
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: ${{ runner.temp }}/inputs.txt
+          retention-days: 7
+          overwrite: true
+
+      - name: Report input comparison
+        if: github.ref_type == 'tag'
+        env:
+          MATCH:
+            ${{ steps.build.outputs.name != '' &&
+            contains(fromJSON(needs.quality.outputs.main-inputs || '[]'),
+            steps.build.outputs.name) }}
+        run:
+          echo "Matching main build inputs · $MATCH. Rebuilt on this tag." >>
+          "$GITHUB_STEP_SUMMARY"
 
       - name: Save PlatformIO packages once per toolchain
-        if: matrix.env == 'release' && steps.pio-cache.outputs.cache-hit != 'true'
+        if:
+          matrix.env == 'release_json_serial' && needs.quality.outputs.toolchain-key &&
+          steps.pio-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -214,12 +276,14 @@ jobs:
 
       - name: Restore PlatformIO packages
         if: needs.quality.outputs.docs-only != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.platformio/packages
             ~/.platformio/platforms
-          key: ${{ needs.quality.outputs.toolchain-key }}
+          key:
+            ${{ runner.os }}-${{ runner.arch }}-pio${{ env.PLATFORMIO_VERSION
+            }}-registry-${{ hashFiles('examples/basic-homie-bridge/platformio.ini') }}
 
       - name: Install PlatformIO
         run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
@@ -230,7 +294,6 @@ jobs:
           package_path="$RUNNER_TEMP/lsh-bridge.tar.gz"
 
           platformio pkg pack --output "$package_path"
-          python3 -m unittest discover -s .github/scripts
           python3 .github/scripts/check_registry_package.py "$package_path"
 
       - name: Compile registry consumer
@@ -244,7 +307,7 @@ jobs:
           python3 .github/scripts/report_firmware_dependencies.py "$smoke_dir/example/.pio/libdeps/release" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save tested release package
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: platformio-package
@@ -253,7 +316,7 @@ jobs:
 
   release:
     needs: [quality, native, build-public-example, package-registry-smoke]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -280,7 +343,7 @@ jobs:
 
   publish-platformio-registry:
     needs: release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

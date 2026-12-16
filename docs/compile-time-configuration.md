@@ -14,7 +14,7 @@ diagnostics, read
 
 The bundled `release` matches the public multi-device controller example (`j1` and
 `j2`): UART at 250000 baud with MsgPack, MQTT with JSON, and room for 12 actuators, 12
-buttons and a 4-character device name.
+buttons and a 7-character device name.
 
 For an installation made with the
 [stack launcher](https://github.com/labodj/labo-smart-home#quick-start), run
@@ -26,8 +26,8 @@ your controllers. For a manually configured bridge:
    this bridge binary, allow for the longest name and the largest of each count.
 2. In
    [the example's build flags](https://github.com/labodj/lsh-bridge/blob/main/examples/basic-homie-bridge/platformio.ini),
-   set the three limits below before compiling. For example, change
-   `CONFIG_MAX_NAME_LENGTH=4U` to `5U` for `panel` or `7U` for `kitchen`.
+   check the three limits before compiling. The example uses `CONFIG_MAX_NAME_LENGTH=7U`
+   so that `panel` and `kitchen` both fit. An embedding with no flag defaults to `4U`.
 3. Match the controller's serial baud and codec to the bridge. Keep the example MQTT
    topics and codec unless your MQTT client or coordinator uses different settings.
 
@@ -38,6 +38,18 @@ A fresh reply with both `controller_connected=true` and `runtime_synchronized=tr
 confirms that the bridge has received the controller's topology and state. See
 [runtime behavior](https://github.com/labodj/lsh-bridge/blob/main/docs/runtime-behavior.md#service_ping_reply)
 for the reply fields.
+
+## Board and UART
+
+A Wi-Fi ESP32 board needs Arduino support in your PlatformIO platform and a free UART.
+Set `board`, `CONFIG_ARDCOM_SERIAL_RX_PIN` and `CONFIG_ARDCOM_SERIAL_TX_PIN` together.
+Use Arduino pin numbers. The pins must differ. On boards using GPIO numbering the
+compiler also checks input and output capability. Check your module's pinout for flash,
+PSRAM, USB, strapping and other board-specific uses before connecting anything.
+
+The example uses LittleFS. `min_spiffs.csv` is the name of the partition table provided
+by the platform. Keep the table consistent with the bootloader and existing flash layout
+on the target.
 
 ## Capacity and Validation
 
@@ -117,10 +129,10 @@ Homie dependency compiles its own translation units, so it must see the same con
 selector as `lsh-bridge`. The bridge rejects missing or legacy values at compile time.
 Use the Homie dependency declared by `lsh-bridge`; older manual pins may miss the v5
 description and property-retention behavior expected by the bridge. The current source
-pins `labodj/homie-v5` to `4.1.8` in
+pins `labodj/homie-v5` to `4.2.0` in
 [`library.json`](https://github.com/labodj/lsh-bridge/blob/main/library.json).
 
-The embedding firmware should list `ESP32Async/AsyncTCP@^3.5.0` directly in `lib_deps`.
+The embedding firmware should list `ESP32Async/AsyncTCP@3.6.1` directly in `lib_deps`.
 The MQTT backend already depends on it transitively, but the direct firmware entry makes
 the backend's conditional ESP32 transport header visible to PlatformIO's Library
 Dependency Finder. PlatformIO resolves both declarations to one installed package.
@@ -282,49 +294,11 @@ whole firmware to match ESP-IDF's empty definition before any header is read. Ke
 trailing `=`. CI treats inconsistent type definitions as link errors (`-Werror=odr`) in
 this profile. The library does not export the flag to consumers.
 
-```ini
-build_flags =
-    -I include
-    -D LSH_ETL_PROFILE_OVERRIDE_HEADER=\"lsh_etl_profile_override.h\"
-    -D CONFIG_MAX_ACTUATORS=12U
-    -D CONFIG_MAX_BUTTONS=12U
-    -D CONFIG_MAX_NAME_LENGTH=4U
-    -D CONFIG_ARDCOM_SERIAL_RX_PIN=16U
-    -D CONFIG_ARDCOM_SERIAL_TX_PIN=17U
-    -D CONFIG_ARDCOM_SERIAL_BAUD=250000U
-    -D CONFIG_ARDCOM_SERIAL_TIMEOUT_MS=5U
-    ; -D CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS=5U
-    ; -D CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP=32U
-    -D CONFIG_MQTT_TOPIC_BASE=\"LSH\"
-    -D CONFIG_MQTT_TOPIC_INPUT=\"IN\"
-    -D CONFIG_MQTT_TOPIC_STATE=\"state\"
-    -D CONFIG_MQTT_TOPIC_CONF=\"conf\"
-    -D CONFIG_MQTT_TOPIC_EVENTS=\"events\"
-    -D CONFIG_MQTT_TOPIC_BRIDGE=\"bridge\"
-    -D CONFIG_MQTT_TOPIC_SERVICE=\"LSH/Node-RED/SRV\"
-    ; -D CONFIG_MQTT_QOS_DEVICE_COMMANDS=2U
-    ; -D CONFIG_MQTT_QOS_SERVICE_COMMANDS=1U
-    ; -D CONFIG_MQTT_QOS_CONF=1U
-    ; -D CONFIG_MQTT_QOS_STATE=1U
-    ; -D CONFIG_MQTT_QOS_EVENTS=2U
-    ; -D CONFIG_MQTT_QOS_BRIDGE=1U
-    -D HOMIE_CONVENTION_VERSION=5
-    -D CONFIG_HOMIE_FIRMWARE_NAME=\"lsh-homie\"
-    -D CONFIG_HOMIE_BRAND=\"LaboSmartHome\"
-    -D CONFIG_PING_INTERVAL_CONTROLLINO_MS=10000U
-    -D CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS=10200U
-    ; -D CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS=500U
-    ; -D CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS=40U
-    ; -D CONFIG_STATE_RECONCILE_INTERVAL_MS=60000U
-    ; -D CONFIG_MQTT_COMMAND_QUEUE_CAPACITY=8U
-    ; -D CONFIG_MQTT_MAX_COMMANDS_PER_LOOP=8U
-    ; -D CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS=50U
-    ; -D CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS=1000U
-    ; -D CONFIG_ACTUATOR_COMMAND_MAX_MUTATION_COUNT=32U
-    ; -D CONFIG_LSH_BRIDGE_DISABLE_RESET_TRIGGER=1
-    ; -D CONFIG_LSH_BRIDGE_IMPL_STORAGE_SIZE=3072U
-    -D CONFIG_MSG_PACK_ARDUINO
-    ; -D CONFIG_MSG_PACK_MQTT
-    ; -D LSH_DEBUG
-    ; -D HOMIE_RESET
-```
+Use the runnable
+[platformio.ini](https://github.com/labodj/lsh-bridge/blob/main/examples/basic-homie-bridge/platformio.ini)
+for a first build. The
+[extra profiles](https://github.com/labodj/lsh-bridge/blob/main/examples/basic-homie-bridge/profiles.ini)
+inherit the same settings. To override a default for all profiles, add its `-D`
+definition to `[base_configs]`. For example, to move the service topic to
+`house/control`, add `-D CONFIG_MQTT_TOPIC_SERVICE=\"house/control\"` and set the
+Coordinator or Node-RED service topic to match.

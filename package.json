@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "format": "prettier --write README.md DOCS.md docs/compile-time-configuration.md docs/runtime-behavior.md .github/workflows/ci.yml .markdownlint-cli2.yaml .prettierrc.json package.json library.json && npm run format:cpp",
-    "format:check": "prettier --check README.md DOCS.md docs/compile-time-configuration.md docs/runtime-behavior.md .github/workflows/ci.yml .markdownlint-cli2.yaml .prettierrc.json package.json library.json",
-    "lint:md": "markdownlint-cli2 README.md DOCS.md docs/compile-time-configuration.md docs/runtime-behavior.md",
-    "lint:md:fix": "markdownlint-cli2 --fix README.md DOCS.md docs/compile-time-configuration.md docs/runtime-behavior.md",
+    "format": "prettier --write . && npm run format:cpp",
+    "format:check": "prettier --check .",
+    "lint:md": "markdownlint-cli2",
+    "lint:md:fix": "markdownlint-cli2 --fix",
     "format:cpp": "uv run python tools/check_cpp_format.py --write",
     "format:cpp:check": "uv run python tools/check_cpp_format.py",
-    "test:tools": "uv run python -m unittest discover -s tools -p 'test_*.py'",
+    "test:tools": "uv run python -m unittest discover -s tools -b && uv run python -m unittest discover -s .github/scripts -b",
     "check": "npm run format:check && npm run lint:md && npm run format:cpp:check && npm run test:tools",
     "fix": "npm run format && npm run lint:md:fix"
   },
@@ -26,6 +26,6 @@
   },
   "devDependencies": {
     "markdownlint-cli2": "^0.24.0",
-    "prettier": "^3.9.10"
+    "prettier": "^3.10.3"
   }
 }

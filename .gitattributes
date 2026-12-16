@@ -1,0 +1,2 @@
+# Keep the protocol artifacts byte-identical across checkouts.
+* text=auto eol=lf
