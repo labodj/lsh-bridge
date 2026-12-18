@@ -33,7 +33,9 @@
 #include "communication/checked_writer.hpp"
 #include "communication/frame_reader.hpp"
 #include "constants/transport.hpp"
+#include "communication/json_commands.hpp"
 #include "communication/msgpack_commands.hpp"
+#include "communication/packed_state.hpp"
 #include "constants/controller_serial.hpp"
 #include "constants/communication_protocol.hpp"
 #include "constants/configs/ping.hpp"
@@ -46,6 +48,11 @@
 
 using namespace constants::payloads;
 using constants::DeserializeExitCode;
+using lsh::bridge::communication::decodePackedState;
+using lsh::bridge::communication::packedStateByteCount;
+using lsh::bridge::communication::packedStateByteFromBits;
+using lsh::bridge::communication::writeAsciiLiteral;
+using lsh::bridge::communication::writeUint8Decimal;
 #ifdef CONFIG_MSG_PACK_ARDUINO
 using lsh::bridge::transport::MsgPackFrameConsumeResult;
 using lsh::bridge::transport::MsgPackFrameWriter;
@@ -87,51 +94,6 @@ static_assert(!isLivenessEligibleFrameType(DeserializeExitCode::OK_OTHER_PAYLOAD
 static_assert(!isLivenessEligibleFrameType(DeserializeExitCode::ERR_UNKNOWN_PAYLOAD));
 
 /**
- * @brief Return the bit mask used to unpack one packed state bit.
- */
-[[nodiscard]] constexpr auto packedBitMask(std::uint8_t bitIndex) -> std::uint8_t
-{
-    return static_cast<std::uint8_t>(1U << bitIndex);
-}
-
-/**
- * @brief Return the number of bytes used by one packed state payload.
- */
-[[nodiscard]] constexpr auto packedStateByteCount(std::uint8_t totalActuators) -> std::uint8_t
-{
-    return static_cast<std::uint8_t>((static_cast<std::size_t>(totalActuators) + 7U) / 8U);
-}
-
-/**
- * @brief Return the bit mask that is allowed in the final packed state byte.
- * @details When the actuator count is not a multiple of eight, the unused tail
- *          bits must stay zero. Rejecting non-zero padding prevents stale or
- *          malformed intent from hiding in bits the controller will ignore.
- */
-[[nodiscard]] constexpr auto lastPackedStateByteMask(std::uint8_t totalActuators) -> std::uint8_t
-{
-    const std::uint8_t liveTailBits = static_cast<std::uint8_t>(totalActuators & 0x07U);
-    if (liveTailBits == 0U)
-    {
-        return 0xFFU;
-    }
-    return static_cast<std::uint8_t>((1U << liveTailBits) - 1U);
-}
-
-/**
- * @brief Validate that one packed byte does not set ignored tail bits.
- */
-[[nodiscard]] constexpr auto
-packedStateByteHasValidTail(std::uint8_t packedByte, std::uint8_t byteIndex, std::uint8_t byteCount, std::uint8_t totalActuators) -> bool
-{
-    if (byteCount == 0U || byteIndex != static_cast<std::uint8_t>(byteCount - 1U))
-    {
-        return true;
-    }
-    return (packedByte & static_cast<std::uint8_t>(~lastPackedStateByteMask(totalActuators))) == 0U;
-}
-
-/**
  * @brief Increment one diagnostic counter without wrapping.
  */
 void incrementDiagnosticCounter(std::uint16_t &counter) noexcept
@@ -141,151 +103,6 @@ void incrementDiagnosticCounter(std::uint16_t &counter) noexcept
     {
         ++counter;
     }
-}
-
-/**
- * @brief Return one packed state byte from a dense state bitset.
- */
-template <typename TBitset>
-[[nodiscard]] auto packedStateByteFromBits(const TBitset &stateBits, std::uint8_t byteIndex, std::uint8_t totalActuators) -> std::uint8_t
-{
-    const std::size_t bitOffset = static_cast<std::size_t>(byteIndex) * 8U;
-    const std::size_t remainingBits = static_cast<std::size_t>(totalActuators) - bitOffset;
-    const std::size_t extractedBits = remainingBits < 8U ? remainingBits : 8U;
-    return stateBits.template extract<std::uint8_t>(bitOffset, extractedBits);
-}
-
-/**
- * @brief Append one packed state snapshot to a JSON array in protocol wire order.
- * @details Both authoritative state and desired-state shadow already live as
- *          dense bitsets, so outbound `SET_STATE` and MQTT `ACTUATORS_STATE`
- *          frames can emit byte slices directly instead of repacking per actuator.
- */
-template <typename TBitset> void appendPackedStateBytes(const TBitset &stateBits, std::uint8_t totalActuators, JsonArray packedStates)
-{
-    const std::uint8_t byteCount = packedStateByteCount(totalActuators);
-    for (std::uint8_t byteIndex = 0U; byteIndex < byteCount; ++byteIndex)
-    {
-        packedStates.add(packedStateByteFromBits(stateBits, byteIndex, totalActuators));
-    }
-}
-
-/**
- * @brief Write a string literal without its terminating null byte.
- */
-template <typename Writer, std::size_t Length> void writeAsciiLiteral(Writer &writer, const char (&literal)[Length])
-{
-    static_assert(Length > 0U);
-    (void)writer.write(reinterpret_cast<const std::uint8_t *>(literal), Length - 1U);
-}
-
-/**
- * @brief Write one uint8 value as decimal ASCII without pulling in printf.
- */
-template <typename Writer> void writeUint8Decimal(Writer &writer, std::uint8_t value)
-{
-    char digits[3]{};
-    std::uint8_t length = 0U;
-    if (value >= 100U)
-    {
-        digits[length++] = static_cast<char>('0' + (value / 100U));
-        value %= 100U;
-        digits[length++] = static_cast<char>('0' + (value / 10U));
-        digits[length++] = static_cast<char>('0' + (value % 10U));
-    }
-    else if (value >= 10U)
-    {
-        digits[length++] = static_cast<char>('0' + (value / 10U));
-        digits[length++] = static_cast<char>('0' + (value % 10U));
-    }
-    else
-    {
-        digits[length++] = static_cast<char>('0' + value);
-    }
-
-    (void)writer.write(reinterpret_cast<const std::uint8_t *>(digits), length);
-}
-
-/**
- * @brief Decode one packed desired-state payload into the bridge-side desired shadow form.
- *
- * @param packedBytes inbound packed bytes from MQTT `SET_STATE`.
- * @param totalActuators actuator count expected by the current cached topology.
- * @param outState destination desired-state bitset populated only on success.
- * @return true if every packed byte is a valid uint8 scalar and the payload shape matches the topology.
- * @return false otherwise.
- */
-auto decodeDesiredPackedState(const JsonArrayConst &packedBytes, std::uint8_t totalActuators, DesiredActuatorStateBitset &outState) -> bool
-{
-    const std::uint8_t expectedByteCount = packedStateByteCount(totalActuators);
-    if (packedBytes.size() != expectedByteCount)
-    {
-        return false;
-    }
-
-    outState.reset();
-    std::uint8_t actuatorIndex = 0U;
-    std::uint8_t byteIndex = 0U;
-
-    for (const JsonVariantConst packedByteVariant : packedBytes)
-    {
-        std::uint8_t packedByte = 0U;
-        if (!utils::json::tryGetUint8Scalar(packedByteVariant, packedByte))
-        {
-            outState.reset();
-            return false;
-        }
-
-        if (!packedStateByteHasValidTail(packedByte, byteIndex, expectedByteCount, totalActuators))
-        {
-            outState.reset();
-            return false;
-        }
-
-        for (std::uint8_t bitIndex = 0U; bitIndex < 8U && actuatorIndex < totalActuators; ++bitIndex)
-        {
-            outState.set(actuatorIndex, (packedByte & packedBitMask(bitIndex)) != 0U);
-            ++actuatorIndex;
-        }
-        ++byteIndex;
-    }
-
-    return true;
-}
-
-/**
- * @brief Decode already-materialized packed desired-state bytes.
- */
-auto decodeDesiredPackedStateBytes(const std::uint8_t *packedBytes,
-                                   std::uint8_t packedByteCount,
-                                   std::uint8_t totalActuators,
-                                   DesiredActuatorStateBitset &outState) -> bool
-{
-    const std::uint8_t expectedByteCount = packedStateByteCount(totalActuators);
-    if (packedBytes == nullptr || packedByteCount != expectedByteCount)
-    {
-        return false;
-    }
-
-    outState.reset();
-    std::uint8_t actuatorIndex = 0U;
-    for (std::uint8_t byteIndex = 0U; byteIndex < packedByteCount; ++byteIndex)
-    {
-        const std::uint8_t packedByte = packedBytes[byteIndex];
-        if (!packedStateByteHasValidTail(packedByte, byteIndex, expectedByteCount, totalActuators))
-        {
-            outState.reset();
-            return false;
-        }
-
-        for (std::uint8_t bitIndex = 0U; bitIndex < 8U && actuatorIndex < totalActuators; ++bitIndex)
-        {
-            outState.set(actuatorIndex, (packedByte & packedBitMask(bitIndex)) != 0U);
-            ++actuatorIndex;
-        }
-    }
-
-    return true;
 }
 
 /**
@@ -437,32 +254,9 @@ auto decodeReceivedPackedState(const JsonDocument &receivedDoc, std::uint8_t tot
         return DeserializeExitCode::ERR_ACTUATORS_MISMATCH;
     }
 
-    ActuatorStateBitset decodedState{};
-    std::uint8_t actuatorIndex = 0U;
-    std::uint8_t byteIndex = 0U;
-    for (const JsonVariantConst packedByteVariant : packedBytes)
-    {
-        std::uint8_t validatedPackedByte = 0U;
-        if (!utils::json::tryGetUint8Scalar(packedByteVariant, validatedPackedByte))
-        {
-            return DeserializeExitCode::ERR_STATE_VALUE_IMPLAUSIBLE;
-        }
-
-        if (!packedStateByteHasValidTail(validatedPackedByte, byteIndex, expectedByteCount, totalActuators))
-        {
-            return DeserializeExitCode::ERR_STATE_VALUE_IMPLAUSIBLE;
-        }
-
-        for (std::uint8_t bitIndex = 0U; bitIndex < 8U && actuatorIndex < totalActuators; ++bitIndex)
-        {
-            decodedState.set(actuatorIndex, (validatedPackedByte & packedBitMask(bitIndex)) != 0U);
-            ++actuatorIndex;
-        }
-        ++byteIndex;
-    }
-
-    outState = decodedState;
-    return DeserializeExitCode::OK_STATE;
+    return decodePackedState(packedBytes.begin(), expectedByteCount, totalActuators, outState)
+               ? DeserializeExitCode::OK_STATE
+               : DeserializeExitCode::ERR_STATE_VALUE_IMPLAUSIBLE;
 }
 
 /**
@@ -699,6 +493,7 @@ auto ControllerSerialLink::sendSetStateCommand(const DesiredActuatorStateBitset 
         return false;
     }
     const std::uint8_t byteCount = packedStateByteCount(totalActuators);
+    const auto packedByte = [&](std::uint8_t index) { return packedStateByteFromBits(desiredSnapshot, index, totalActuators); };
 #ifdef CONFIG_MSG_PACK_ARDUINO
     MsgPackFrameWriter framedWriter(*this->serial);
     if (!framedWriter.beginFrame())
@@ -707,26 +502,15 @@ auto ControllerSerialLink::sendSetStateCommand(const DesiredActuatorStateBitset 
     }
 
     lsh::bridge::communication::CheckedWriter<Print> checkedWriter(framedWriter);
-    lsh::bridge::communication::writePackedState(checkedWriter, byteCount, [&](std::uint8_t index)
-                                                 { return packedStateByteFromBits(desiredSnapshot, index, totalActuators); });
-
-    const bool frameEnded = !checkedWriter.failed() && framedWriter.endFrame();
-    if (checkedWriter.failed() || !frameEnded)
+    lsh::bridge::communication::writePackedState(checkedWriter, byteCount, packedByte);
+    if (checkedWriter.failed() || !framedWriter.endFrame())
     {
         return false;
     }
 #else
     lsh::bridge::communication::CheckedWriter<Print> checkedWriter(*this->serial);
-    writeAsciiLiteral(checkedWriter, "{\"p\":12,\"s\":[");
-    for (std::uint8_t byteIndex = 0U; byteIndex < byteCount; ++byteIndex)
-    {
-        if (byteIndex != 0U)
-        {
-            (void)checkedWriter.write(static_cast<std::uint8_t>(','));
-        }
-        writeUint8Decimal(checkedWriter, packedStateByteFromBits(desiredSnapshot, byteIndex, totalActuators));
-    }
-    writeAsciiLiteral(checkedWriter, "]}\n");
+    lsh::bridge::communication::writeJsonPackedState(checkedWriter, Command::SET_STATE, byteCount, packedByte);
+    writeAsciiLiteral(checkedWriter, "\n");
     if (checkedWriter.failed())
     {
         return false;
@@ -924,24 +708,15 @@ auto ControllerSerialLink::stageSingleActuatorCommand(uint8_t actuatorId, bool s
 auto ControllerSerialLink::stageDesiredPackedState(const JsonArrayConst &packedBytes) -> bool
 {
     const auto totalActuators = this->virtualDevice.getTotalActuators();
-    const std::uint8_t expectedBytes = packedStateByteCount(totalActuators);
-    if (packedBytes.isNull() || packedBytes.size() != expectedBytes)
-    {
-        return false;
-    }
-
-    if (totalActuators == 0U)
-    {
-        return true;
-    }
-
     DesiredActuatorStateBitset desiredSnapshot{};
-    if (!decodeDesiredPackedState(packedBytes, totalActuators, desiredSnapshot))
+    if (packedBytes.isNull() || !decodePackedState(packedBytes.begin(), packedBytes.size(), totalActuators, desiredSnapshot))
     {
         return false;
     }
-
-    this->stageFullActuatorState(desiredSnapshot);
+    if (totalActuators != 0U)
+    {
+        this->stageFullActuatorState(desiredSnapshot);
+    }
     return true;
 }
 
@@ -951,24 +726,15 @@ auto ControllerSerialLink::stageDesiredPackedState(const JsonArrayConst &packedB
 auto ControllerSerialLink::stageDesiredPackedStateBytes(const std::uint8_t *packedBytes, std::uint8_t packedByteCount) -> bool
 {
     const auto totalActuators = this->virtualDevice.getTotalActuators();
-    const std::uint8_t expectedBytes = packedStateByteCount(totalActuators);
-    if (packedBytes == nullptr || packedByteCount != expectedBytes)
-    {
-        return false;
-    }
-
-    if (totalActuators == 0U)
-    {
-        return true;
-    }
-
     DesiredActuatorStateBitset desiredSnapshot{};
-    if (!decodeDesiredPackedStateBytes(packedBytes, packedByteCount, totalActuators, desiredSnapshot))
+    if (packedBytes == nullptr || !decodePackedState(packedBytes, packedByteCount, totalActuators, desiredSnapshot))
     {
         return false;
     }
-
-    this->stageFullActuatorState(desiredSnapshot);
+    if (totalActuators != 0U)
+    {
+        this->stageFullActuatorState(desiredSnapshot);
+    }
     return true;
 }
 
@@ -1567,9 +1333,8 @@ auto ControllerSerialLink::parseDetailsFromReceived(DeviceDetailsSnapshot &outDe
  */
 auto ControllerSerialLink::canPing() const -> bool
 {
-    // DP_CONTEXT(); // Bloats the serial
     using constants::ping::PING_INTERVAL_CONTROLLINO_MS;
-    return (timeKeeper::getTime() - this->lastSentPayloadTime_ms > PING_INTERVAL_CONTROLLINO_MS);
+    return timeKeeper::getTime() - this->lastSentPayloadTime_ms >= PING_INTERVAL_CONTROLLINO_MS;
 }
 
 /**

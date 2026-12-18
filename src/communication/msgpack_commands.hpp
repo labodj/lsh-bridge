@@ -54,13 +54,17 @@ void writeClick(Writer &writer, protocol::Command command, std::uint8_t clickTyp
     writeMsgPackUint8(writer, correlationId);
 }
 
-template <typename Writer, typename PackedByte> void writePackedState(Writer &writer, std::uint8_t byteCount, PackedByte packedByte)
+template <typename Writer, typename PackedByte>
+void writePackedState(Writer &writer,
+                      std::uint8_t byteCount,
+                      PackedByte packedByte,
+                      protocol::Command command = protocol::Command::SET_STATE)
 {
     using namespace protocol;
     (void)writer.write(static_cast<std::uint8_t>(0x82U));  // fixmap, 2 key/value pairs
     (void)writer.write(static_cast<std::uint8_t>(0xA1U));
     (void)writer.write(static_cast<std::uint8_t>(KEY_PAYLOAD[0]));
-    writeMsgPackUint8(writer, static_cast<std::uint8_t>(Command::SET_STATE));
+    writeMsgPackUint8(writer, static_cast<std::uint8_t>(command));
     (void)writer.write(static_cast<std::uint8_t>(0xA1U));
     (void)writer.write(static_cast<std::uint8_t>(KEY_STATE[0]));
     writeMsgPackArrayPrefix(writer, byteCount);

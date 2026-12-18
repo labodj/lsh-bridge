@@ -1,2 +1,10 @@
 # Keep the protocol artifacts byte-identical across checkouts.
 * text=auto eol=lf
+
+# Review the sources. CI checks the distributed copies.
+vendor/lsh-protocol/** linguist-vendored=true
+src/communication/frame_reader.hpp linguist-generated=true
+src/communication/msgpack_frame_receiver.hpp linguist-generated=true
+src/constants/communication_protocol.hpp linguist-generated=true
+src/constants/transport.hpp linguist-generated=true
+src/constants/payloads.hpp linguist-generated=true

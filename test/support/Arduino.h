@@ -26,8 +26,11 @@ class HardwareSerial : public Print
 public:
     std::vector<std::uint8_t> bytes;
     std::deque<std::uint8_t> rxBytes;
-    template <typename... Args> void begin(Args...)
-    {}
+    unsigned long baud = 0;
+    void begin(unsigned long rate, std::uint32_t = SERIAL_8N1, int = -1, int = -1)
+    {
+        baud = rate;
+    }
     int available()
     {
         return static_cast<int>(rxBytes.size());

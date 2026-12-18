@@ -10,6 +10,8 @@
 #include "communication/mqtt_publisher.hpp"
 #include "mqtt_command_queue.hpp"
 #include "bridge_runtime_diagnostics.hpp"
+#include "constants/configs/ping.hpp"
+#include "utils/time_keeper.hpp"
 
 using namespace lsh::bridge;
 namespace
@@ -75,6 +77,26 @@ void start(LSHBridge &bridge)
     TEST_ASSERT_TRUE(bridge.isRuntimeSynchronized());
 }
 
+void pingIsDueAtTheConfiguredInterval()
+{
+    using constants::payloads::StaticType;
+    constexpr auto interval = constants::ping::PING_INTERVAL_CONTROLLINO_MS;
+    HardwareSerial wire;
+    VirtualDevice device;
+    ControllerSerialLink link{&wire, device};
+
+    // Let the idle interval cross the 32-bit clock wrap.
+    fakeTick = UINT32_MAX - interval / 2U;
+    timeKeeper::update();
+    TEST_ASSERT_TRUE(link.sendJson(StaticType::PING_));
+    fakeTick += interval - 1U;
+    timeKeeper::update();
+    TEST_ASSERT_FALSE(link.sendJson(StaticType::PING_));
+    ++fakeTick;
+    timeKeeper::update();
+    TEST_ASSERT_TRUE(link.sendJson(StaticType::PING_));
+}
+
 void migrationIsExclusive()
 {
     LSHBridge bridge;
@@ -110,9 +132,43 @@ void coldMigrationSurvivesTickZero()
     step(bridge, 0);
     Homie.connected = true;
     Homie.event({HomieEventType::MQTT_READY});
-    step(bridge, 501);
+    step(bridge, 499);
+    TEST_ASSERT_EQUAL(0, Homie.reboots);
+    step(bridge, 500);
     TEST_ASSERT_EQUAL(1, Homie.reboots);
     TEST_ASSERT_EQUAL(1, Preferences::writes);
+}
+
+void bootstrapIsImmediateAndPaced()
+{
+    Preferences::bytes.clear();
+    fakeTick = 0;
+    LSHBridge bridge;
+    bridge.begin();
+    step(bridge, 0);
+    TEST_ASSERT_EQUAL(250000, Serial2.baud);
+    const auto request = Serial2.bytes;
+    TEST_ASSERT_FALSE(request.empty());
+    step(bridge, 499);
+    TEST_ASSERT_TRUE(Serial2.bytes.empty());
+    step(bridge, 500);
+    TEST_ASSERT_TRUE(Serial2.bytes == request);
+}
+
+void mqttResyncIsPacedEvenAtTickZero()
+{
+    fakeTick = 0;
+    Homie.client.reject = true;
+    LSHBridge bridge;
+    bridge.begin();
+    step(bridge, 0);
+    const auto subscriptions = Homie.client.subscriptions;
+    TEST_ASSERT_GREATER_THAN(0, subscriptions);
+    step(bridge, 499);
+    TEST_ASSERT_EQUAL(subscriptions, Homie.client.subscriptions);
+    Homie.client.reject = false;
+    step(bridge, 500);
+    TEST_ASSERT_EQUAL(2 * subscriptions, Homie.client.subscriptions);
 }
 
 void failedSaveAtTickZeroIsPaced()
@@ -244,6 +300,9 @@ void retryOnlyMissingDestinations()
     }
     TEST_ASSERT_EQUAL(before + 1, sent);
     TEST_ASSERT_TRUE(attempted > previous && attempted <= previous + 3);
+    TEST_ASSERT_EQUAL_STRING("7/state", lastProperty.c_str());
+    TEST_ASSERT_TRUE(lastRetained);
+    TEST_ASSERT_EQUAL(1, lastQos);
     rejectHomie.clear();
     step(bridge, 1800);
     TEST_ASSERT_EQUAL(before + 1, sent);
@@ -496,8 +555,11 @@ void tearDown()
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(pingIsDueAtTheConfiguredInterval);
     RUN_TEST(migrationIsExclusive);
     RUN_TEST(coldMigrationSurvivesTickZero);
+    RUN_TEST(bootstrapIsImmediateAndPaced);
+    RUN_TEST(mqttResyncIsPacedEvenAtTickZero);
     RUN_TEST(failedSaveAtTickZeroIsPaced);
     RUN_TEST(readPreservesPendingWrite);
     RUN_TEST(staleWritesCannotCrossBoot);

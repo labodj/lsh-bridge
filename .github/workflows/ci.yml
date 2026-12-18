@@ -51,20 +51,39 @@ jobs:
           elif [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/* ]]; then
             range="$BASE..$GITHUB_SHA"
           fi
+          # Only known, isolated code paths qualify. Mixed changes stay on the full matrix.
+          full=true
           if [[ -n "$BASE" && -n "$range" ]] &&
-             git diff --no-renames --quiet "$range" -- . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' &&
              changed=$(git diff --no-renames --name-only "$range" -- .) && [[ -n "$changed" ]]; then
-            docs=true
+            if git diff --no-renames --quiet "$range" -- . \
+               ':(exclude)CITATION.cff' ':(exclude,glob)*.md' \
+               ':(exclude,glob)docs/**/*.md' ':(exclude,glob)examples/**/*.md' ':(exclude,glob).github/releases/*.md' \
+               ':(exclude,glob)assets/**/*.webp' ':(exclude,glob)images/**/*.webp' ':(exclude).markdownlint-cli2.yaml'; then
+              docs=true
+            elif git diff --no-renames --quiet "$range" -- . \
+               ':(exclude,glob)test/**' ':(exclude,glob)src/bridge_runtime_diagnostics.*pp' \
+               ':(exclude,glob)src/bridge_runtime_sync.*pp' ':(exclude,glob)src/utils/**' \
+               ':(exclude,glob)src/debug/**' ':(exclude,glob)src/details_cache_store.cpp'; then
+              full=false
+            fi
           fi
           echo "docs-only=$docs" >> "$GITHUB_OUTPUT"
 
-          # The installed registry archive also builds the default release. Cover
-          # every UART/MQTT pair and the LTO stack budget on ordinary changes.
-          profiles=(release_aggressive release_json_serial release_msgpack_mqtt release_json_serial_msgpack_mqtt)
-          if [[ $GITHUB_REF_TYPE == tag || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-            profiles+=(release release_zero_capacity)
+          # The installed package also builds the default release with its pinned toolchain.
+          profiles=(release_json_serial release_msgpack_mqtt)
+          if [[ $full == true ]]; then
+            profiles+=(release_aggressive release_json_serial_msgpack_mqtt release release_zero_capacity)
           fi
           echo "profiles=$(jq -cn --args '$ARGS.positional' "${profiles[@]}")" >> "$GITHUB_OUTPUT"
+
+      - name: Check the release tag and citation against the package
+        run: |
+          version=$(jq -er .version library.json)
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "Expected v$version from library.json, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          grep -Fxq "version: \"$version\"" CITATION.cff
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -112,7 +131,9 @@ jobs:
           uv run python -m unittest discover -s tools -p 'test_release_version.py'
 
       - name: Validate generated protocol artifacts
-        run: python3 tools/update_lsh_protocol.py --check
+        run: |
+          python3 tools/update_lsh_protocol.py --check
+          python3 vendor/lsh-protocol/tools/generate_lsh_protocol.py --check
 
       - name: Compare with the last successful push for this tag
         if: github.ref_type == 'tag'
@@ -295,6 +316,7 @@ jobs:
 
           platformio pkg pack --output "$package_path"
           python3 .github/scripts/check_registry_package.py "$package_path"
+          python3 .github/scripts/build_starter.py "$package_path" "$RUNNER_TEMP/starters"
 
       - name: Compile registry consumer
         if: needs.quality.outputs.docs-only != 'true'
@@ -302,9 +324,19 @@ jobs:
           package_path="$RUNNER_TEMP/lsh-bridge.tar.gz"
           smoke_dir=$(mktemp -d)
           trap 'rm -rf "$smoke_dir"' EXIT
-          python3 .github/scripts/prepare_example.py "$smoke_dir/example" "$package_path"
+          python3 -m zipfile -e "$RUNNER_TEMP/starters/lsh-bridge-esp32.zip" "$smoke_dir"
+          python3 .github/scripts/prepare_example.py "$smoke_dir/example" "$package_path" \
+            --source "$smoke_dir/lsh-bridge-esp32"
           platformio run -d "$smoke_dir/example" -e release
           python3 .github/scripts/report_firmware_dependencies.py "$smoke_dir/example/.pio/libdeps/release" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save standalone projects
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: standalone-projects
+          path: ${{ runner.temp }}/starters/*.zip
+          if-no-files-found: error
 
       - name: Save tested release package
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -314,35 +346,8 @@ jobs:
           path: ${{ runner.temp }}/lsh-bridge.tar.gz
           if-no-files-found: error
 
-  release:
-    needs: [quality, native, build-public-example, package-registry-smoke]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Verify library version matches tag
-        run: |
-          TAG_VERSION=${GITHUB_REF#refs/tags/v}
-          LIBRARY_VERSION=$(python3 -c "import json; print(json.load(open('library.json', 'r', encoding='utf-8'))['version'])")
-          if [ "$LIBRARY_VERSION" != "$TAG_VERSION" ]; then
-            echo "Error: library.json version ($LIBRARY_VERSION) does not match tag version ($TAG_VERSION)"
-            exit 1
-          fi
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
-        with:
-          name: lsh-bridge ${{ github.ref_name }}
-          generate_release_notes: true
-
   publish-platformio-registry:
-    needs: release
+    needs: [quality, native, build-public-example, package-registry-smoke]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -353,6 +358,7 @@ jobs:
         with:
           name: platformio-package
           path: ${{ runner.temp }}
+          digest-mismatch: error
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -373,3 +379,57 @@ jobs:
           fi
 
           platformio pkg publish "$RUNNER_TEMP/lsh-bridge.tar.gz" --owner labodj --type library --no-interactive
+
+  release:
+    needs: publish-platformio-registry
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    env:
+      RELEASE_NOTES: .github/releases/${{ github.ref_name }}.md
+    steps:
+      - name: Read upgrade notes for this tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .github/releases
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
+
+      - name: Verify that the starter dependency can be installed
+        run: |
+          # Use a fresh cache on each attempt while the registry indexes the package.
+          for attempt in {1..10}; do
+            if PLATFORMIO_CORE_DIR="$RUNNER_TEMP/pio-$attempt" platformio pkg install \
+              --global --skip-dependencies --library "labodj/lsh-bridge@${GITHUB_REF_NAME#v}"; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Retry the failed release job when the package is available."
+          exit 1
+
+      - name: Download the standalone projects tested in this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: standalone-projects
+          path: starters
+          digest-mismatch: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          name: lsh-bridge ${{ github.ref_name }}
+          body_path: ${{ hashFiles(env.RELEASE_NOTES) && env.RELEASE_NOTES || '' }}
+          generate_release_notes: true
+          files: starters/*.zip
+          fail_on_unmatched_files: true

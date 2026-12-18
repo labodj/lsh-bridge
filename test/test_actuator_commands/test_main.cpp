@@ -121,6 +121,30 @@ struct Fixture
         uart.bytes.clear();
     }
 };
+void testSerialFrameIdleBoundary()
+{
+    for (const auto gap : {4U, 5U})
+    {
+        Fixture f;
+        StaticJsonDocument<128> doc;
+        TEST_ASSERT_FALSE(deserializeJson(doc, R"({"p":2,"s":[1]})"));
+        TEST_ASSERT_TRUE(f.link.sendJson(doc));
+        auto &wire = f.uart.bytes;
+        f.uart.rxBytes.insert(f.uart.rxBytes.end(), wire.begin(), wire.end() - 1);
+        f.link.processSerialBuffer();
+        TEST_ASSERT_EQUAL(0, f.receivedStates);
+        timeKeeper::now += gap;
+        f.uart.rxBytes.push_back(wire.back());
+        f.link.processSerialBuffer();
+#ifdef CONFIG_MSG_PACK_ARDUINO
+        TEST_ASSERT_EQUAL(gap < 5U ? 1 : 0, f.receivedStates);
+#else
+        TEST_ASSERT_EQUAL(1, f.receivedStates);
+#endif
+        f.receiveState(R"({"p":2,"s":[0]})");
+    }
+}
+
 void testDelayedFeedbackAndIndependentLocalOutput()
 {
     Fixture f;
@@ -319,6 +343,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(testDelayedFeedbackAndIndependentLocalOutput);
+    RUN_TEST(testSerialFrameIdleBoundary);
     RUN_TEST(testStateValidationLivenessAndRecovery);
     RUN_TEST(testStateDuringTopologyMigrationOnlyRefreshesLink);
     RUN_TEST(testStateWithNoActuatorsAndUnchangedMirror);

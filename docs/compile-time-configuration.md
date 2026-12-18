@@ -69,27 +69,29 @@ reserving the single internal slot required by ETL's fixed-capacity vector
 implementation.
 
 Controller names are also MQTT topic segments. The bridge therefore accepts only ASCII
-letters, digits, `_` and `-`, matching the validation performed by the `lsh-core`
-configuration generator.
+letters, digits, `_` and `-`. For projects created with the LSH launcher, use a unique
+Homie ID of 1–32 lowercase letters, digits or hyphens. The local Core key can be
+different.
 
 ## Serial Bridge Settings
 
-| Macro                                                | Default                           | What it affects                                                     |
-| ---------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------- |
-| `CONFIG_ARDCOM_SERIAL_RX_PIN`                        | `16U`                             | ESP32 RX pin used by `ControllerSerialLink::begin()`                |
-| `CONFIG_ARDCOM_SERIAL_TX_PIN`                        | `17U`                             | ESP32 TX pin used by `ControllerSerialLink::begin()`                |
-| `CONFIG_ARDCOM_SERIAL_BAUD`                          | `250000U`                         | UART baud rate between ESP32 and controller                         |
-| `CONFIG_ARDCOM_SERIAL_TIMEOUT_MS`                    | `5U`                              | Compatibility fallback for the MsgPack frame-idle timeout           |
-| `CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS` | `CONFIG_ARDCOM_SERIAL_TIMEOUT_MS` | Silence timeout used to discard one incomplete serial MsgPack frame |
-| `CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP`         | mode-derived                      | Raw UART byte budget consumed by one serial-processing pass         |
+| Macro                                                | Default      | What it affects                                             |
+| ---------------------------------------------------- | ------------ | ----------------------------------------------------------- |
+| `CONFIG_ARDCOM_SERIAL_RX_PIN`                        | `16U`        | ESP32 RX pin used by `ControllerSerialLink::begin()`        |
+| `CONFIG_ARDCOM_SERIAL_TX_PIN`                        | `17U`        | ESP32 TX pin used by `ControllerSerialLink::begin()`        |
+| `CONFIG_ARDCOM_SERIAL_BAUD`                          | `250000U`    | Fixed positive UART baud rate shared with the controller    |
+| `CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS` | `5U`         | Positive silence limit for incomplete MsgPack frames        |
+| `CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP`         | mode-derived | Raw UART byte budget consumed by one serial-processing pass |
 
 Internally the bridge keeps two serial size classes:
 
 - `SERIAL_RX_BUFFER_SIZE`: enough for one complete inbound controller payload
 - `SERIAL_MAX_RX_BYTES_PER_LOOP`: fairness budget for one bridge loop iteration
 
-Those values are derived from capacity limits and the selected codec. They are not
-public `CONFIG_*` settings.
+The receive buffer follows the capacity limits and selected codec. Set
+`CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP` to adjust the byte budget. The two ends of
+the link share only the baud rate, codec, ping interval and connection timeout. Each
+receiver controls its own frame recovery and retries.
 
 ## MQTT Topic Layout
 
@@ -126,10 +128,8 @@ Topic buffer sizes are derived from these strings plus `CONFIG_MAX_NAME_LENGTH`.
 
 `HOMIE_CONVENTION_VERSION=5` must be passed by the embedding PlatformIO environment. The
 Homie dependency compiles its own translation units, so it must see the same convention
-selector as `lsh-bridge`. The bridge rejects missing or legacy values at compile time.
-Use the Homie dependency declared by `lsh-bridge`; older manual pins may miss the v5
-description and property-retention behavior expected by the bridge. The current source
-pins `labodj/homie-v5` to `4.2.0` in
+selector as `lsh-bridge`. The Bridge validates this at compile time and pins
+`labodj/homie-v5` to `4.2.1` in
 [`library.json`](https://github.com/labodj/lsh-bridge/blob/main/library.json).
 
 The embedding firmware should list `ESP32Async/AsyncTCP@3.6.1` directly in `lib_deps`.
@@ -147,10 +147,16 @@ its firmware identity through macro concatenation.
 | `CONFIG_PING_INTERVAL_CONTROLLINO_MS`      | `10000U`                                     | Minimum spacing between `PING_` frames sent to the controller           |
 | `CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS` | `CONFIG_PING_INTERVAL_CONTROLLINO_MS + 200U` | Time after the last controller frame before the link is considered lost |
 
-Keep the timeout slightly above the ping interval so one delayed ping does not
-immediately look like a disconnected controller.
+Match both values to the Core. Use a positive ping interval and a longer connection
+timeout, up to 65,535 ms. Allow time for transmission and other work on each board.
 
 ## Runtime Policy Settings
+
+The Bridge checks elapsed time on a 32-bit clock. Keep runtime intervals and the MsgPack
+frame idle timeout in 1..2,147,483,647 ms so a slow iteration can still notice a
+deadline after the clock wraps. The state publish window supports 0..536,870,911 ms
+because a burst can delay publication for up to four windows. Use zero for immediate
+state publication.
 
 | Macro                                        | Default                                | What it affects                                                                |
 | -------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------ |
@@ -221,7 +227,7 @@ Important details:
 
 - only topology is persisted: device name, actuator IDs and button IDs
 - the stored record uses an explicit byte format with magic, version and checksum
-- older or invalid cache records are ignored and rebuilt from the controller
+- invalid cache records are rebuilt from the controller
 - runtime actuator `STATE` is never written to flash
 - the cache is written only after the controller confirms a real topology change
 - the controller remains authoritative on every boot

@@ -34,17 +34,21 @@ namespace ping
 #ifndef CONFIG_PING_INTERVAL_CONTROLLINO_MS
 static constexpr const std::uint32_t PING_INTERVAL_CONTROLLINO_MS = 10000U;  //!< Default ping interval
 #else
-static constexpr const std::uint32_t PING_INTERVAL_CONTROLLINO_MS = CONFIG_PING_INTERVAL_CONTROLLINO_MS;  //!< Ping interval
+static_assert(CONFIG_PING_INTERVAL_CONTROLLINO_MS > 0 && CONFIG_PING_INTERVAL_CONTROLLINO_MS < UINT16_MAX,
+              "Select a ping interval between 1 and 65534 ms.");
+static constexpr const std::uint32_t PING_INTERVAL_CONTROLLINO_MS = CONFIG_PING_INTERVAL_CONTROLLINO_MS;
 #endif  // CONFIG_PING_INTERVAL_CONTROLLINO_MS
 
 #ifndef CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS
 static constexpr const std::uint32_t CONNECTION_TIMEOUT_CONTROLLINO_MS =
     PING_INTERVAL_CONTROLLINO_MS + 200U;  //!< Default connection timeout
 #else
-static constexpr const std::uint32_t CONNECTION_TIMEOUT_CONTROLLINO_MS = CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS;  //!< Connection timeout
+static_assert(CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS > 0 && CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS <= UINT16_MAX,
+              "Select a connection timeout between 1 and 65535 ms.");
+static constexpr const std::uint32_t CONNECTION_TIMEOUT_CONTROLLINO_MS = CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS;
 #endif  // CONFIG_CONNECTION_TIMEOUT_CONTROLLINO_MS
 
-static_assert(PING_INTERVAL_CONTROLLINO_MS > 0U, "PING_INTERVAL_CONTROLLINO_MS must be greater than zero.");
+static_assert(CONNECTION_TIMEOUT_CONTROLLINO_MS <= UINT16_MAX, "The connection timeout must fit the Core's 16-bit timer.");
 static_assert(CONNECTION_TIMEOUT_CONTROLLINO_MS > PING_INTERVAL_CONTROLLINO_MS,
               "CONNECTION_TIMEOUT_CONTROLLINO_MS must be greater than PING_INTERVAL_CONTROLLINO_MS.");
 }  // namespace ping

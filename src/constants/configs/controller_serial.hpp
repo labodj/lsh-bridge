@@ -48,27 +48,24 @@ static constexpr const std::uint8_t ARDCOM_SERIAL_TX_PIN = CONFIG_ARDCOM_SERIAL_
 #ifndef CONFIG_ARDCOM_SERIAL_BAUD
 static constexpr const std::uint32_t ARDCOM_SERIAL_BAUD = 250000U;  //!< Default Serial baud connected with Arduino
 #else
+static_assert(CONFIG_ARDCOM_SERIAL_BAUD > 0 && CONFIG_ARDCOM_SERIAL_BAUD <= UINT32_MAX, "Select a positive fixed serial baud rate.");
 static constexpr const std::uint32_t ARDCOM_SERIAL_BAUD = CONFIG_ARDCOM_SERIAL_BAUD;  //!< Serial baud connected with Arduino
 #endif  // CONFIG_ARDCOM_SERIAL_BAUD
 
-#ifndef CONFIG_ARDCOM_SERIAL_TIMEOUT_MS
-static constexpr const std::uint32_t ARDCOM_SERIAL_TIMEOUT_MS =
-    5U;  //!< Compatibility fallback used as the default MsgPack frame-idle timeout.
-#else
-static constexpr const std::uint32_t ARDCOM_SERIAL_TIMEOUT_MS =
-    CONFIG_ARDCOM_SERIAL_TIMEOUT_MS;  //!< Compatibility fallback used as the default MsgPack frame-idle timeout.
-#endif  // CONFIG_ARDCOM_SERIAL_TIMEOUT_MS
+#ifdef CONFIG_ARDCOM_SERIAL_TIMEOUT_MS
+#error "Set CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS for MsgPack frame recovery."
+#endif
 
 #ifndef CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS
 static constexpr const std::uint32_t ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS =
-    ARDCOM_SERIAL_TIMEOUT_MS;  //!< Maximum silence while a serial MsgPack frame is still incomplete.
+    5U;  //!< Maximum silence while a serial MsgPack frame is still incomplete.
 #else
+static_assert(CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS > 0 && CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS <= INT32_MAX,
+              "Select a MsgPack frame idle timeout in 1..2147483647 ms.");
 static constexpr const std::uint32_t ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS =
     CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS;  //!< Maximum silence while a serial MsgPack frame is still incomplete.
 #endif  // CONFIG_ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS
 
-static_assert(ARDCOM_SERIAL_TIMEOUT_MS > 0U, "ARDCOM_SERIAL_TIMEOUT_MS must be greater than zero.");
-static_assert(ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS > 0U, "ARDCOM_SERIAL_MSGPACK_FRAME_IDLE_TIMEOUT_MS must be greater than zero.");
 }  // namespace controllerSerial
 }  // namespace constants
 

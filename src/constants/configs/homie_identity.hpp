@@ -25,9 +25,8 @@
 
 /**
  * @brief Compile-time Homie identity strings.
- * @details These macros must expand to string literals because the Homie
- *          helper macros build the legacy flagged payload format through
- *          preprocessor string-literal concatenation.
+ * @details Homie embeds markers around each identity string in the binary.
+ *          Its macros concatenate string literals at compile time.
  */
 namespace constants
 {
@@ -43,7 +42,7 @@ static constexpr const std::size_t MAX_BRAND_LENGTH = 21U;  //!< Maximum brand l
 #endif  // CONFIG_HOMIE_FIRMWARE_NAME
 
 #ifndef CONFIG_HOMIE_FIRMWARE_VERSION
-#define CONFIG_HOMIE_FIRMWARE_VERSION "2.0.0"
+#define CONFIG_HOMIE_FIRMWARE_VERSION "3.0.0"
 #endif  // CONFIG_HOMIE_FIRMWARE_VERSION
 
 #ifndef CONFIG_HOMIE_BRAND

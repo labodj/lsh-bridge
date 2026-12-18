@@ -4,9 +4,13 @@ struct HomieRange
 {};
 inline std::string rejectHomie;
 inline int attempted = 0;
+inline std::string lastProperty;
+inline unsigned lastQos = 0;
+inline bool lastRetained = false;
 struct HomieNode
 {
     std::string id;
+    bool retained = false;
     HomieNode(const char *id, const char *, const char *) : id(id)
     {}
     const char *getId() const
@@ -25,22 +29,23 @@ struct HomieNode
     {
         return *this;
     }
-    HomieNode &setRetained(bool)
+    HomieNode &setRetained(bool value)
     {
+        retained = value;
         return *this;
     }
     template <class T> void settable(T)
     {}
-    const HomieNode &setProperty(const char *) const
+    const HomieNode &setProperty(const char *property) const
     {
+        lastProperty = id + "/" + property;
+        lastQos = 0;
+        lastRetained = retained;
         return *this;
     }
-    const HomieNode &overwriteSetter(bool) const
+    const HomieNode &setQos(unsigned qos) const
     {
-        return *this;
-    }
-    const HomieNode &setQos(unsigned) const
-    {
+        lastQos = qos;
         return *this;
     }
     unsigned send(const char *) const

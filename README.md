@@ -48,22 +48,25 @@ For a working installation, add these three parts.
 
 ## First Build
 
-Copy the
-[example folder](https://github.com/labodj/lsh-bridge/tree/main/examples/basic-homie-bridge),
-open it in PlatformIO and select **Build**. You can compile without hardware, a broker
-or other LSH checkouts. From the repository root, run
+Download
+[lsh-bridge-esp32.zip](https://github.com/labodj/lsh-bridge/releases/latest/download/lsh-bridge-esp32.zip).
+Extract the ZIP and open the folder containing `platformio.ini`. In PlatformIO select
+**Build**. The first build downloads the pinned packages. You can compile without
+hardware, a broker, a launcher or any LSH checkout.
 
 ```bash
-platformio run -d examples/basic-homie-bridge -e release
+platformio run
 ```
 
-On success, find `firmware.bin` under `examples/basic-homie-bridge/.pio/build/release/`.
-This step builds the program and leaves the board untouched.
+Look for `.pio/build/release/firmware.bin`. The board remains untouched.
 
 Before pairing this binary with a controller,
 [match its name length, capacities and UART settings](https://github.com/labodj/lsh-bridge/blob/main/docs/compile-time-configuration.md#first-bring-up-baseline).
 The example accepts names up to seven characters, including `panel` and `kitchen`. Edit
-`platformio.ini` in the copy and rebuild. Then follow the
+`platformio.ini` in the copy and rebuild. The Core Maxi starter matches these defaults.
+For the Mega 2560, Uno and Nano starters, set `CONFIG_MAX_NAME_LENGTH` to at least
+`16U`, set `CONFIG_ARDCOM_SERIAL_BAUD` to `115200U` and remove
+`-D CONFIG_MSG_PACK_ARDUINO` for JSON on the serial link. Then follow the
 [first connection guide](https://github.com/labodj/labo-smart-home/blob/main/GETTING_STARTED.md#connect-one-controller-and-bridge).
 
 ### Use another ESP32
@@ -81,8 +84,8 @@ Install from the PlatformIO Registry:
 ```ini
 lib_deps =
     ESP32Async/AsyncTCP@3.6.1
-    labodj/homie-v5@4.2.0
-    labodj/lsh-bridge@2.0.0
+    labodj/homie-v5@4.2.1
+    labodj/lsh-bridge@3.0.0
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
@@ -115,16 +118,22 @@ Wi-Fi modem sleep. Build settings control logging.
 
 The full example lives in
 [examples/basic-homie-bridge](https://github.com/labodj/lsh-bridge/tree/main/examples/basic-homie-bridge).
+From a source checkout, run `platformio run -d examples/basic-homie-bridge -e release`.
 
 ### First Wi-Fi and MQTT configuration
 
 After flashing the bridge for the first time, join its `LaboSmartHome-<hardware ID>`
-Wi-Fi network. Open `http://192.168.123.1` and enter the Wi-Fi and MQTT settings. For
-the public starter, set **Device ID** to `panel`, the controller's configured public
-name. With the default base topic, the bridge publishes `ready` to
-`homie/5/panel/$state` when Homie startup completes. A fresh service ping reply on
-`LSH/panel/bridge` should also report `controller_connected=true` and
-`runtime_synchronized=true` before you rely on the controller state.
+Wi-Fi network. Open `http://192.168.123.1` and enter the Wi-Fi and MQTT settings. Set
+**Device ID** to the controller's public `name` in `lsh_devices.toml`. The standalone
+Maxi uses `kitchen`, Mega 2560 uses `mega2560-fast` and Uno and Nano use
+`atmega328p-basic`. The launcher starter uses `panel`. Give each controller a unique
+name before connecting more than one.
+
+With the standalone Maxi and the default base topic, the bridge publishes `ready` to
+`homie/5/kitchen/$state` when Homie startup completes. For another name, replace
+`kitchen` in both topics. A fresh service ping reply on `LSH/kitchen/bridge` should also
+report `controller_connected=true` and `runtime_synchronized=true` before you rely on
+the controller state.
 
 The
 [Homie setup portal guide](https://github.com/labodj/homie-esp8266/blob/develop/docs/advanced-usage/ui-bundle.md)
@@ -218,7 +227,7 @@ Validated baseline:
 - ESP32
 - Arduino framework
 - `pioarduino/platform-espressif32`
-- Homie convention v5 through `labodj/homie-v5` 4.2.0 and its maintained
+- Homie convention v5 through `labodj/homie-v5` 4.2.1 and its maintained
   `bertmelis/espMqttClient` backend
 
 Recommended PlatformIO platform:
@@ -294,10 +303,11 @@ The example's `profiles.ini` contains the optional build profiles.
 - `release_msgpack_mqtt` uses MessagePack on serial and MQTT.
 - `release_json_serial_msgpack_mqtt` uses JSON on serial and MessagePack on MQTT.
 
-CI checks the packaged example, codec combinations and optimized build. Run **Actions →
-CI & Release → Run workflow** to include the zero-capacity build and the default profile
-on `stable`. A version tag runs the full matrix and starts publication. Manual runs only
-verify the project.
+The short CI run builds the pinned standalone project and checks `release_json_serial`
+and `release_msgpack_mqtt` on `stable`. Critical or mixed changes and **Actions → CI &
+Release → Run workflow** test all six profiles on `stable`. Only a version tag starts
+publication. The release ZIP waits for its library to be installable from the PlatformIO
+Registry.
 
 Maintainer workflow notes live in
 [DOCS.md](https://github.com/labodj/lsh-bridge/blob/main/DOCS.md#maintainer-notes).

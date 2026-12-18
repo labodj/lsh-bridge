@@ -6,8 +6,10 @@
 #include <fstream>
 #include <string>
 #include "communication/checked_writer.hpp"
+#include "communication/json_commands.hpp"
 #include "communication/msgpack_commands.hpp"
 #include "communication/msgpack_serial_framing.hpp"
+#include "communication/packed_state.hpp"
 #include "utils/json_scalars.hpp"
 
 #include "mqtt_command_decoder.hpp"
@@ -21,6 +23,46 @@ using lsh::bridge::DecodedMqttCommand;
 using lsh::bridge::DecodedMqttCommandShape;
 using lsh::bridge::decodeMqttCommandShallow;
 using lsh::bridge::protocol::Command;
+
+void testPackedStatePreservesUnrelatedBitsAndRejectsBadTails()
+{
+    using namespace lsh::bridge::communication;
+    std::array<std::uint8_t, 32> bytes{};
+    bytes.front() = 0x81U;
+    bytes.back() = 0x40U;
+    ActuatorStateMask state{};
+    TEST_ASSERT_TRUE(decodePackedState(bytes.begin(), bytes.size(), 255, state));
+    for (unsigned i = 0; i < 255U; ++i)
+    {
+        TEST_ASSERT_EQUAL(i == 0U || i == 7U || i == 254U, state.test(i));
+    }
+
+    bytes.front() = 0U;
+    bytes.back() = 0x80U;
+    TEST_ASSERT_FALSE(decodePackedState(bytes.begin(), bytes.size(), 255, state));
+    TEST_ASSERT_TRUE(state.test(0));
+    TEST_ASSERT_TRUE(state.test(254));
+    TEST_ASSERT_FALSE(decodePackedState(bytes.begin(), bytes.size() - 1, 255, state));
+}
+
+void testStateWritersKeepCommandsAndFramingDistinct()
+{
+    using namespace lsh::bridge::communication;
+    const std::uint8_t values[] = {0, 9, 10, 99, 100, 255};
+    const auto byte = [&](std::uint8_t i) { return values[i]; };
+    char buffer[64]{};
+    FixedBufferWriter json(buffer, sizeof(buffer));
+    writeJsonPackedState(json, Command::ACTUATORS_STATE, sizeof(values), byte);
+    constexpr char expectedJson[] = R"({"p":2,"s":[0,9,10,99,100,255]})";
+    TEST_ASSERT_EQUAL_UINT(sizeof(expectedJson) - 1U, json.size());
+    TEST_ASSERT_EQUAL_MEMORY(expectedJson, buffer, sizeof(expectedJson) - 1U);
+
+    FixedBufferWriter msgpack(buffer, sizeof(buffer));
+    writePackedState(msgpack, sizeof(values), byte, Command::ACTUATORS_STATE);
+    const std::uint8_t expected[]{0x82U, 0xA1U, 'p', 2, 0xA1U, 's', 0x96U, 0, 9, 10, 99, 100, 0xCCU, 255};
+    TEST_ASSERT_EQUAL_UINT(sizeof(expected), msgpack.size());
+    TEST_ASSERT_EQUAL_MEMORY(expected, buffer, sizeof(expected));
+}
 
 void testCanonicalMsgPackBoundariesInFixedBuffer()
 {
@@ -241,6 +283,8 @@ int main(int, char **)
 {
     UNITY_BEGIN();
     RUN_TEST(testCanonicalMsgPackBoundariesInFixedBuffer);
+    RUN_TEST(testPackedStatePreservesUnrelatedBitsAndRejectsBadTails);
+    RUN_TEST(testStateWritersKeepCommandsAndFramingDistinct);
     RUN_TEST(testSharedV3WireVectors);
     RUN_TEST(testSharedUartRecovery);
     RUN_TEST(testLshRelayStateRejectsBooleans);

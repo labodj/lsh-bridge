@@ -45,6 +45,7 @@
 #include "communication/controller_serial_link.hpp"
 #include "communication/mqtt_topics_builder.hpp"
 #include "communication/mqtt_publisher.hpp"
+#include "communication/json_commands.hpp"
 #include "communication/msgpack_commands.hpp"
 #include "constants/communication_protocol.hpp"
 #include "constants/configs/homie_identity.hpp"
@@ -200,80 +201,19 @@ void initializeBridgeBreadcrumbs()
 #endif
 }
 
-void writePayloadByte(lsh::bridge::communication::FixedBufferWriter &writer, std::uint8_t byte)
-{
-    (void)writer.write(byte);
-}
-
-template <std::size_t Length> void writePayloadLiteral(lsh::bridge::communication::FixedBufferWriter &writer, const char (&literal)[Length])
-{
-    (void)writer.write(reinterpret_cast<const std::uint8_t *>(literal), Length - 1U);
-}
-
-#ifndef CONFIG_MSG_PACK_MQTT
-void writeJsonUint8(lsh::bridge::communication::FixedBufferWriter &writer, std::uint8_t value)
-{
-    if (value >= 100U)
-    {
-        writePayloadByte(writer, static_cast<std::uint8_t>('0' + (value / 100U)));
-        value = static_cast<std::uint8_t>(value % 100U);
-        writePayloadByte(writer, static_cast<std::uint8_t>('0' + (value / 10U)));
-        writePayloadByte(writer, static_cast<std::uint8_t>('0' + (value % 10U)));
-        return;
-    }
-
-    if (value >= 10U)
-    {
-        writePayloadByte(writer, static_cast<std::uint8_t>('0' + (value / 10U)));
-        writePayloadByte(writer, static_cast<std::uint8_t>('0' + (value % 10U)));
-        return;
-    }
-
-    writePayloadByte(writer, static_cast<std::uint8_t>('0' + value));
-}
-#endif
-
-/**
- * @brief Build the compact authoritative state publish without a JsonDocument.
- * @details `ACTUATORS_STATE` has a fixed shallow shape and the packed bytes are
- *          already validated in `VirtualDevice`. Serializing it directly avoids
- *          ArduinoJson allocation and generic tree walking on the hottest MQTT
- *          publish path while still emitting exactly the active wire codec.
- */
+// Use the serial codec helpers without allocating a JsonDocument or adding UART framing.
 [[nodiscard]] auto buildPackedStatePublishPayload(lsh::bridge::communication::FixedBufferWriter &writer, const VirtualDevice &virtualDevice)
     -> bool
 {
-    using namespace lsh::bridge::protocol;
-
-    const std::uint8_t packedByteCount = virtualDevice.getPackedStateByteCount();
-
+    using namespace lsh::bridge::communication;
+    using lsh::bridge::protocol::Command;
+    const auto byteCount = virtualDevice.getPackedStateByteCount();
+    const auto packedByte = [&](std::uint8_t i) { return virtualDevice.getPackedStateByte(i); };
 #ifdef CONFIG_MSG_PACK_MQTT
-    writePayloadByte(writer, 0x82U);  // fixmap(2): {"p": ACTUATORS_STATE, "s": packed-bytes}
-    writePayloadByte(writer, 0xA1U);
-    writePayloadByte(writer, static_cast<std::uint8_t>('p'));
-    lsh::bridge::communication::writeMsgPackUint8(writer, static_cast<std::uint8_t>(Command::ACTUATORS_STATE));
-    writePayloadByte(writer, 0xA1U);
-    writePayloadByte(writer, static_cast<std::uint8_t>('s'));
-    lsh::bridge::communication::writeMsgPackArrayPrefix(writer, packedByteCount);
-    for (std::uint8_t byteIndex = 0U; byteIndex < packedByteCount; ++byteIndex)
-    {
-        lsh::bridge::communication::writeMsgPackUint8(writer, virtualDevice.getPackedStateByte(byteIndex));
-    }
+    writePackedState(writer, byteCount, packedByte, Command::ACTUATORS_STATE);
 #else
-    writePayloadLiteral(writer, "{\"p\":");
-    writeJsonUint8(writer, static_cast<std::uint8_t>(Command::ACTUATORS_STATE));
-    writePayloadLiteral(writer, ",\"s\":[");
-    for (std::uint8_t byteIndex = 0U; byteIndex < packedByteCount; ++byteIndex)
-    {
-        if (byteIndex != 0U)
-        {
-            writePayloadByte(writer, static_cast<std::uint8_t>(','));
-        }
-        writeJsonUint8(writer, virtualDevice.getPackedStateByte(byteIndex));
-    }
-    writePayloadLiteral(writer, "]}");
+    writeJsonPackedState(writer, Command::ACTUATORS_STATE, byteCount, packedByte);
 #endif
-
     return !writer.overflowed() && writer.size() != 0U;
 }
 
@@ -505,9 +445,6 @@ public:
 
     void configureHomie() const
     {
-        // Homie's public macros require string literals because they prepend and
-        // append the legacy flag bytes through preprocessor concatenation.
-        // The bridge therefore configures firmware identity at compile time only.
         Homie_setFirmware(CONFIG_HOMIE_FIRMWARE_NAME, CONFIG_HOMIE_FIRMWARE_VERSION);
         Homie_setBrand(CONFIG_HOMIE_BRAND);
 
@@ -732,7 +669,8 @@ public:
     void scheduleMqttResyncNow()
     {
         mqttResyncPending = true;
-        lastMqttResyncAttemptMs = 0U;
+        // Make the first attempt due immediately. Tick zero is a valid retry timestamp.
+        lastMqttResyncAttemptMs = timeKeeper::getTime() - constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS;
     }
 
     /**
@@ -824,7 +762,7 @@ public:
         }
 
         const auto now = timeKeeper::getTime();
-        if (lastMqttResyncAttemptMs != 0U && (now - lastMqttResyncAttemptMs) < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
+        if ((now - lastMqttResyncAttemptMs) < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
         {
             return;
         }
@@ -962,7 +900,6 @@ public:
         mqttClient = nullptr;
         mqttResyncPending = false;
         runtimeState.mqttMirrorFreshThisSession = false;
-        lastMqttResyncAttemptMs = 0U;
         clearPendingRuntimeState();
         mqttCommandQueue.clear();
         // The receive callback owns the assembly buffer; request its reset
@@ -978,8 +915,8 @@ public:
      *          currently silent so the bridge can discover a freshly powered-on
      *          or freshly rebooted core without a misleading "connected" guess.
      *          The fixed cadence keeps the controller firmly in charge and keeps
-     *          bootstrap traffic predictable. The retry timer advances only
-     *          after the UART accepted the whole outbound request.
+     *          bootstrap traffic predictable. A failed UART write also consumes
+     *          a retry window so a busy serial link cannot stall the loop.
      */
     void processBootstrapProgress()
     {

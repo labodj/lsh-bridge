@@ -78,7 +78,7 @@ constexpr auto msgPackStringSize(std::uint16_t stringLength) -> std::uint16_t
  * @details JSON serial builds assemble newline-delimited text frames from this
  *          shape:
  *          Example payload:
- *          `{"p":1,"v":2,"n":"name","a":[255,255,...],"b":[255,255,...]}`
+ *          `{"p":1,"v":3,"n":"name","a":[255,255,...],"b":[255,255,...]}`
  *          Formula: `34 + NAME_LEN + (MAX_ACT * 4) + (MAX_BTN * 4) + 2`.
  */
 constexpr std::uint16_t JSON_SERIAL_MESSAGE_MAX_SIZE =
@@ -137,7 +137,7 @@ constexpr std::uint16_t JSON_MQTT_COMMAND_MESSAGE_MAX_SIZE = std::bit_ceil(16U +
 /**
  * @brief Worst-case raw JSON bytes for one inbound MQTT click command.
  * @details Covers payloads shaped like
- *          `{"p":255,"t":255,"i":255,"c":255}`.
+ *          `{"p":16,"t":2,"i":255,"c":255}`.
  */
 constexpr std::uint16_t JSON_MQTT_CLICK_MESSAGE_MAX_SIZE = 32U;
 
@@ -155,7 +155,7 @@ constexpr std::uint16_t MSGPACK_MQTT_COMMAND_MESSAGE_MAX_SIZE =
 /**
  * @brief Worst-case raw MsgPack bytes for one inbound MQTT click command.
  * @details Covers payloads shaped like
- *          `{"p":17,"t":255,"i":255,"c":255}` in logical form.
+ *          `{"p":17,"t":2,"i":255,"c":255}` in logical form.
  */
 constexpr std::uint16_t MSGPACK_MQTT_CLICK_MESSAGE_MAX_SIZE = std::bit_ceil(1U + (4U * 2U) + (4U * detail::msgPackUnsignedSize(255U)));
 
@@ -194,6 +194,8 @@ constexpr std::uint16_t MQTT_PUBLISH_MESSAGE_MAX_SIZE = JSON_SERIAL_MESSAGE_MAX_
  *          returns to MQTT, Homie and bootstrap work.
  */
 #ifdef CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP
+static_assert(CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP > 0 && CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP <= UINT16_MAX,
+              "Select a serial receive budget between 1 and 65535 bytes.");
 constexpr std::uint16_t SERIAL_MAX_RX_BYTES_PER_LOOP = CONFIG_ARDCOM_SERIAL_MAX_RX_BYTES_PER_LOOP;
 #else
 #ifdef CONFIG_MSG_PACK_ARDUINO
@@ -207,7 +209,7 @@ static_assert(SERIAL_MAX_RX_BYTES_PER_LOOP > 0U, "SERIAL_MAX_RX_BYTES_PER_LOOP m
 /**
  * @brief Memory pool size for the persistent document that stores received device details.
  * @details Computed for a payload shaped like
- *          `{"p":1,"v":2,"n":"name","a":[255,255,...],"b":[255,255,...]}`.
+ *          `{"p":1,"v":3,"n":"name","a":[255,255,...],"b":[255,255,...]}`.
  *          The estimate assumes that keys and string values are stored as
  *          `const char *`. The bare minimum is 81 bytes even when the
  *          device has no actuators, buttons or name.

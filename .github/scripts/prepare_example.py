@@ -41,6 +41,7 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("library", type=Path)
+    parser.add_argument("--source", type=Path, default=EXAMPLE)
     parser.add_argument("--stable", action="store_true")
     args = parser.parse_args()
-    prepare_example(EXAMPLE, args.destination, args.library, stable=args.stable)
+    prepare_example(args.source, args.destination, args.library, stable=args.stable)

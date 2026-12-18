@@ -2,9 +2,8 @@
  * @file    lsh_etl_profile_override.h
  * @author  Jacopo Labardi (labodj)
  * @brief   Example project-local ETL override hook for the basic bridge example.
- * @details This header mirrors the historical `lsh-bridge` ETL policy and
- *          shows how a consumer project can keep ETL policy decisions local
- *          without editing the library copy of `etl_profile.h`.
+ * @details Keep project-specific ETL settings here so library updates
+ *          can replace `etl_profile.h` without undoing those choices.
  *
  * Copyright 2026 Jacopo Labardi
  *
