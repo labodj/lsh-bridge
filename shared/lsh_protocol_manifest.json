@@ -8,6 +8,12 @@
     },
     {
       "consumer": "lsh-core",
+      "path": "lsh-core/src/communication/msgpack_frame_receiver.hpp",
+      "sha256": "7a3207f0f2f0c3e2395494ab5ad9a9bed0700c81fe57a1e00244865d0380e684",
+      "target": "core"
+    },
+    {
+      "consumer": "lsh-core",
       "path": "lsh-core/tools/lsh_static_config/protocol_manifest.py",
       "sha256": "16932c62df21393546504dd10d68f9e76c3f2d126c6adb50faabc903cea1d77a",
       "target": "core"
@@ -15,7 +21,7 @@
     {
       "consumer": "lsh-core",
       "path": "lsh-core/src/communication/constants/protocol.hpp",
-      "sha256": "a8f8f9e31cc2509eb1f0429f37f73b8f23ad25879af8c3ba92a994e0075cc1dd",
+      "sha256": "cf99f8097c215828bca77f8ac4141d778f7fa0550dd86ffcb7ee1d4c5ec662e7",
       "target": "core"
     },
     {
@@ -38,8 +44,14 @@
     },
     {
       "consumer": "lsh-bridge",
+      "path": "lsh-bridge/src/communication/msgpack_frame_receiver.hpp",
+      "sha256": "7a3207f0f2f0c3e2395494ab5ad9a9bed0700c81fe57a1e00244865d0380e684",
+      "target": "bridge"
+    },
+    {
+      "consumer": "lsh-bridge",
       "path": "lsh-bridge/src/constants/communication_protocol.hpp",
-      "sha256": "ff7f4a6029ab25d01a776a7f9bd76301c771a9197f6db3520237b6a2194972f5",
+      "sha256": "2365e183bae6cd3015d50f896a8c593abdd4c86b0b8f64d5b33b7514ee819dc6",
       "target": "bridge"
     },
     {
@@ -57,14 +69,14 @@
     {
       "consumer": "labo-smart-home-coordinator",
       "path": "labo-smart-home-coordinator/src/generated/protocol.ts",
-      "sha256": "ac414aada6bcb37661f1797dd45570abc4d1cb992d39bcdcfc8052241738f1f8",
+      "sha256": "a9e16dc222414b3143e87ec889809708bb07a3ace5300117a075238dfc594111",
       "target": "coordinator"
     }
   ],
   "generatedArtifacts": [
     {
       "path": "shared/lsh_protocol.md",
-      "sha256": "a62cdf467b648781183c34fb64f369d651f9dbbcfe4a2569afaf9d35666edcff"
+      "sha256": "7cdc36391331f62ffa06107f9aee2fe21aa068bae032ae2ab118b17f0830003c"
     },
     {
       "path": "shared/lsh_protocol.schema.json",
@@ -78,11 +90,15 @@
     },
     "generator": {
       "path": "tools/generate_lsh_protocol.py",
-      "sha256": "9d005eb961b7463e7e9fbad201daabea5ea03d1c09e1e21387238287c8165044"
+      "sha256": "9e6d590362e187ed4b74eadf7671b67ea0ec0c8fa8a332ce6e7d2532a661761b"
     },
     "goldenPayloads": {
       "path": "shared/lsh_protocol_golden_payloads.json",
       "sha256": "2ec028d94a785eb7eafcb4ed669590196aafd3ad96207dc1a8ce3debe3388a17"
+    },
+    "msgpackFrameReceiver": {
+      "path": "shared/msgpack_frame_receiver.hpp",
+      "sha256": "7a3207f0f2f0c3e2395494ab5ad9a9bed0700c81fe57a1e00244865d0380e684"
     },
     "renderer.__init__": {
       "path": "tools/lsh_render/__init__.py",
@@ -98,18 +114,18 @@
     },
     "renderer.markdown": {
       "path": "tools/lsh_render/markdown.py",
-      "sha256": "5a863399d5f862015b4e8772db525c703a64e28871172419c7c91b4dfdd400f9"
+      "sha256": "242592b055be297571d6805a7f82fc7cbd00637a68001e385a1eeba8ea944992"
     },
     "renderer.typescript": {
       "path": "tools/lsh_render/typescript.py",
-      "sha256": "de76d3c60e4bdcc9f5adb9ac27e046ebadd6143764cda9665576e0651bfa5603"
+      "sha256": "7e6643a443f382f60e040f3b95bb85f29839e4be3efcea7d126ed28e8327b02a"
     },
     "spec": {
       "path": "shared/lsh_protocol.json",
-      "sha256": "315b1975eb4c4b367f340eb0f154023aaefe1223006c3f4fa766733b59c04a70"
+      "sha256": "5a49d831f14d619e802b05b06954cbe500e1fcf0a7f1729b2e0805d39d9ae549"
     }
   },
   "schema": "lsh-protocol-manifest/v1",
-  "specRevision": 2026111901,
+  "specRevision": 2026121801,
   "wireProtocolMajor": 3
 }

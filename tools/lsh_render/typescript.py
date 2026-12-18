@@ -15,13 +15,7 @@ def render_ts_protocol(spec: ProtocolSpec) -> str:
         f'  {name.removeprefix("KEY_")}: "{value}",' for name, value in spec.keys.items()
     )
 
-    command_lines: list[str] = []
-    for command in spec.commands:
-        command_lines.append(f"  {command.ts_name} = {command.value},")
-        for alias, target_name in spec.ts_aliases.items():
-            if target_name == command.name:
-                command_lines.append(f"  {alias} = {command.value},")
-
+    command_lines = "\n".join(f"  {command.name} = {command.value}," for command in spec.commands)
     click_lines = "\n".join(
         f"  {click_type.ts_name} = {click_type.value}," for click_type in spec.click_types
     )
@@ -43,6 +37,6 @@ export enum ClickType {{
 }}
 
 export enum LshProtocol {{
-{chr(10).join(command_lines)}
+{command_lines}
 }}
 """

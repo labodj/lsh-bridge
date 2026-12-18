@@ -1,2 +1,7 @@
 # The drift manifest covers the exact bytes shipped to other repositories.
 * text=auto eol=lf
+
+# Review the sources. CI checks the distributed copies.
+shared/lsh_protocol.md linguist-generated=true
+shared/lsh_protocol.schema.json linguist-generated=true
+shared/lsh_protocol_manifest.json linguist-generated=true

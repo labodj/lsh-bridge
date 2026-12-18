@@ -1,7 +1,7 @@
 {
   "meta": {
     "name": "LSH Protocol",
-    "specRevision": 2026111901,
+    "specRevision": 2026121801,
     "wireProtocolMajor": 3,
     "notes": "Metadata-only revision. Never transmitted on wire.",
     "documentation": {
@@ -139,12 +139,6 @@
       "value": 2
     }
   ],
-  "tsAliases": {
-    "BOOT_NOTIFICATION": "BOOT",
-    "GENERAL_FAILOVER": "FAILOVER",
-    "REBOOT": "SYSTEM_REBOOT",
-    "RESET": "SYSTEM_RESET"
-  },
   "staticPayloads": [
     {
       "name": "BOOT",

@@ -15,16 +15,23 @@ class ConsumerDrift(unittest.TestCase):
     def test_both_targets_package_the_canonical_reader(self):
         manifest = json.loads((drift.PROTOCOL / drift.MANIFEST).read_text())
         spec = generator.load_spec()
-        source = generator.FRAME_READER.read_bytes()
-        digest = hashlib.sha256(source).hexdigest()
-        self.assertEqual(manifest["inputs"]["frameReader"]["sha256"], digest)
-        for target in ("core", "bridge"):
-            path = "src/communication/frame_reader.hpp"
-            content = generator.render_consumer_files(spec, target)[path]
-            self.assertEqual(content.encode(), source)
-            entry, = [item for item in manifest["consumerArtifacts"]
-                      if item["target"] == target and item["path"].endswith(path)]
-            self.assertEqual(entry["sha256"], digest)
+        # A generator omitting one header must fail even after a manifest refresh.
+        for key, name in (
+            ("frameReader", "frame_reader.hpp"),
+            ("msgpackFrameReceiver", "msgpack_frame_receiver.hpp"),
+        ):
+            header = drift.PROTOCOL / "shared" / name
+            source = header.read_bytes()
+            digest = hashlib.sha256(source).hexdigest()
+            self.assertEqual(manifest["inputs"][key]["sha256"], digest)
+            for target in ("core", "bridge"):
+                with self.subTest(header=header.name, target=target):
+                    path = f"src/communication/{header.name}"
+                    content = generator.render_consumer_files(spec, target)[path]
+                    self.assertEqual(content.encode(), source)
+                    entry, = [item for item in manifest["consumerArtifacts"]
+                              if item["target"] == target and item["path"].endswith(path)]
+                    self.assertEqual(entry["sha256"], digest)
 
     def test_all_vendored_inputs_and_rendered_outputs_must_match(self):
         manifest = json.loads((drift.PROTOCOL / drift.MANIFEST).read_text())
@@ -52,6 +59,7 @@ class ConsumerDrift(unittest.TestCase):
                     vendor / "shared/lsh_protocol.schema.json",
                     vendor / "shared/lsh_protocol.md",
                     vendor / "shared/frame_reader.hpp",
+                    vendor / "shared/msgpack_frame_receiver.hpp",
                     path,
                 ):
                     with self.subTest(path=changed):

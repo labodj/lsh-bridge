@@ -33,6 +33,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = ROOT / "shared" / "lsh_protocol.json"
 GOLDEN_PAYLOADS_PATH = ROOT / "shared" / "lsh_protocol_golden_payloads.json"
 FRAME_READER = ROOT / "shared" / "frame_reader.hpp"
+TRANSPORT_HEADERS = {
+    "frameReader": FRAME_READER,
+    "msgpackFrameReceiver": ROOT / "shared" / "msgpack_frame_receiver.hpp",
+}
 TARGET_CORE = "core"
 TARGET_BRIDGE = "bridge"
 VALID_TARGETS = {TARGET_CORE, TARGET_BRIDGE}
@@ -61,24 +65,23 @@ class CommandSpec:
     value: int
     description: str
     cpp_name: str
-    ts_name: str
 
     @classmethod
     def from_dict(cls, raw: object) -> "CommandSpec":
         if not isinstance(raw, dict):
             raise SpecError("Each command entry must be an object.")
+        if extra := raw.keys() - {"name", "value", "description", "cppName"}:
+            raise SpecError(f"Unknown command fields: {', '.join(sorted(extra))}.")
 
         name = require_identifier(raw, "name", CPP_IDENTIFIER_RE)
         value = require_uint8(raw, "value")
         description = require_non_empty_string(raw, "description")
         cpp_name = optional_identifier(raw, "cppName", CPP_IDENTIFIER_RE) or name
-        ts_name = optional_identifier(raw, "tsName", TS_IDENTIFIER_RE) or name
         return cls(
             name=name,
             value=value,
             description=description,
             cpp_name=cpp_name,
-            ts_name=ts_name,
         )
 
 
@@ -175,13 +178,14 @@ class ProtocolSpec:
     keys: dict[str, str]
     commands: tuple[CommandSpec, ...]
     click_types: tuple[ClickTypeSpec, ...]
-    ts_aliases: dict[str, str]
     static_payloads: tuple[StaticPayloadSpec, ...]
 
     @classmethod
     def from_dict(cls, raw: object) -> "ProtocolSpec":
         if not isinstance(raw, dict):
             raise SpecError("The top-level protocol spec must be an object.")
+        if extra := raw.keys() - {"meta", "keys", "commands", "clickTypes", "staticPayloads"}:
+            raise SpecError(f"Unknown protocol fields: {', '.join(sorted(extra))}.")
 
         meta = require_object(raw, "meta")
         keys = require_string_map(raw, "keys")
@@ -193,7 +197,6 @@ class ProtocolSpec:
         documentation = DocumentationSpec.from_dict(meta.get("documentation"))
         commands = tuple(CommandSpec.from_dict(item) for item in require_array(raw, "commands"))
         click_types = tuple(ClickTypeSpec.from_dict(item) for item in require_array(raw, "clickTypes"))
-        ts_aliases = require_optional_string_map(raw, "tsAliases")
         static_payloads = tuple(
             StaticPayloadSpec.from_dict(item) for item in require_array(raw, "staticPayloads")
         )
@@ -207,7 +210,6 @@ class ProtocolSpec:
             keys=keys,
             commands=commands,
             click_types=click_types,
-            ts_aliases=ts_aliases,
             static_payloads=static_payloads,
         )
         spec.validate()
@@ -225,25 +227,12 @@ class ProtocolSpec:
         ensure_unique((command.name for command in self.commands), "duplicate command name")
         ensure_unique((command.value for command in self.commands), "duplicate command numeric value")
         ensure_unique((command.cpp_name for command in self.commands), "duplicate C++ command identifier")
-        ensure_unique((command.ts_name for command in self.commands), "duplicate TypeScript command identifier")
 
         ensure_unique((click.cpp_name for click in self.click_types), "duplicate C++ click-type identifier")
         ensure_unique((click.ts_name for click in self.click_types), "duplicate TypeScript click-type identifier")
         ensure_unique((click.value for click in self.click_types), "duplicate click-type numeric value")
 
         commands_by_name = self.command_by_name()
-        for alias, target_name in self.ts_aliases.items():
-            if target_name not in commands_by_name:
-                raise SpecError(f"TypeScript alias '{alias}' targets unknown command '{target_name}'.")
-            if alias in {command.ts_name for command in self.commands}:
-                raise SpecError(
-                    f"TypeScript alias '{alias}' collides with a generated TypeScript command name."
-                )
-            if not TS_IDENTIFIER_RE.fullmatch(alias):
-                raise SpecError(f"TypeScript alias '{alias}' is not a valid identifier.")
-
-        ensure_unique(self.ts_aliases.keys(), "duplicate TypeScript alias")
-
         for payload in self.static_payloads:
             if payload.command not in commands_by_name:
                 raise SpecError(
@@ -335,23 +324,6 @@ def require_string_map(raw: dict[str, object], key: str) -> dict[str, str]:
             raise SpecError(f"'{key}' contains an invalid key.")
         if not isinstance(entry_value, str) or not entry_value:
             raise SpecError(f"'{key}.{entry_key}' must be a non-empty string.")
-        result[entry_key] = entry_value
-    return result
-
-
-def require_optional_string_map(raw: dict[str, object], key: str) -> dict[str, str]:
-    value = raw.get(key)
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise SpecError(f"'{key}' must be an object when present.")
-
-    result: dict[str, str] = {}
-    for entry_key, entry_value in value.items():
-        if not isinstance(entry_key, str) or not isinstance(entry_value, str):
-            raise SpecError(f"'{key}' must map strings to strings.")
-        if not entry_key or not entry_value:
-            raise SpecError(f"'{key}' cannot contain empty strings.")
         result[entry_key] = entry_value
     return result
 
@@ -653,9 +625,11 @@ def render_consumer_files(spec: ProtocolSpec, target: str) -> dict[str, str]:
         }
     if target not in VALID_TARGETS:
         raise SpecError(f"Unknown consumer target '{target}'.")
-    # The ArduinoJson adapter is ordinary C++ kept beside the wire specification.
-    # Consumers ship a local copy and never need a second checkout to compile it.
-    transport = {"src/communication/frame_reader.hpp": FRAME_READER.read_text(encoding="utf-8")}
+    # Each consumer builds independently from its own copy of the reference code.
+    transport = {
+        f"src/communication/{path.name}": path.read_text(encoding="utf-8")
+        for path in TRANSPORT_HEADERS.values()
+    }
     if target == TARGET_CORE:
         return {
             **transport,
@@ -746,9 +720,9 @@ def render_protocol_manifest(
                 "path": describe_path(SPEC_PATH),
                 "sha256": sha256_file(SPEC_PATH),
             },
-            "frameReader": {
-                "path": describe_path(FRAME_READER),
-                "sha256": sha256_file(FRAME_READER),
+            **{
+                key: {"path": describe_path(path), "sha256": sha256_file(path)}
+                for key, path in TRANSPORT_HEADERS.items()
             },
             "goldenPayloads": {
                 "path": describe_path(GOLDEN_PAYLOADS_PATH),

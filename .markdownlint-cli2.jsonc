@@ -1,7 +1,7 @@
 {
   "config": {
     "MD013": false,
-    "MD033": { "allowed_elements": ["picture", "source", "img"] },
+    "MD033": { "allowed_elements": ["h1", "picture", "source", "img", "br", "p", "a"] },
   },
   "globs": ["README.md", "DOCS.md", "docs/**/*.md", "shared/**/*.md"],
 }
