@@ -79,7 +79,7 @@ def render_protocol_markdown(spec: ProtocolSpec, golden_payloads: GoldenPayloads
             (
                 str(command.value),
                 markdown_code_span(command.cpp_name),
-                markdown_code_span(command.ts_name),
+                markdown_code_span(command.name),
                 json_example,
                 markdown_escape(command.description),
             )

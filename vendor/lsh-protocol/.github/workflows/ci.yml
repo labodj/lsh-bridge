@@ -38,6 +38,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check release citation
+        run: |
+          grep -Eq '^version: "[0-9]+\.[0-9]+\.[0-9]+[^"]*"$' CITATION.cff
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            grep -Fxq "version: \"${GITHUB_REF_NAME#v}\"" CITATION.cff
+          fi
+
       - name: Validate generated shared documentation
         run: python3 tools/generate_lsh_protocol.py --check
 
@@ -65,7 +72,7 @@ jobs:
           node-version: "lts/*"
 
       - name: Lint Markdown
-        run: npx --yes markdownlint-cli2@0.24.2
+        run: npx --yes markdownlint-cli2@0.25.0
 
   # The public protocol is usable independently. Compare concrete consumers
   # on request, without making their default branches prerequisites for a release.
@@ -122,6 +129,8 @@ jobs:
     permissions:
       contents: write
 
+    env:
+      RELEASE_NOTES: .github/releases/${{ github.ref_name }}.md
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -130,4 +139,5 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           name: lsh-protocol ${{ github.ref_name }}
+          body_path: ${{ hashFiles(env.RELEASE_NOTES) && env.RELEASE_NOTES || '' }}
           generate_release_notes: true

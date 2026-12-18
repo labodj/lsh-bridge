@@ -1,18 +1,23 @@
 cff-version: 1.2.0
-message: "If you use or reference lsh-protocol, please cite it using the metadata below."
-title: "lsh-protocol"
+message: "If you use Labo Smart Home Protocol in your work, please cite this release."
+title: "Labo Smart Home Protocol"
 type: software
+version: "3.0.0"
+date-released: "2026-12-18"
 authors:
   - family-names: "Labardi"
     given-names: "Jacopo"
 repository-code: "https://github.com/labodj/lsh-protocol"
-url: "https://github.com/labodj/lsh-protocol"
 license: "Apache-2.0"
-abstract: "Single source of truth for the LSH wire protocol, with compact specification, generators and golden payloads."
+abstract: >-
+  Wire specification, reference frames and code generators for Labo Smart Home. The
+  test vectors provide byte-level examples for checking independent JSON and
+  MessagePack implementations on serial links and MQTT.
 keywords:
-  - protocol
-  - code-generation
-  - mqtt
-  - embedded
-  - smart-home
-  - lsh
+  - communication protocol
+  - interoperability
+  - test vectors
+  - JSON
+  - MessagePack
+  - serial communication
+  - MQTT

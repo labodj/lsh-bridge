@@ -60,6 +60,17 @@ def cpp_contract(spec, target, payload_header):
 
 
 class WireContract(unittest.TestCase):
+    def test_command_names_have_one_source(self):
+        for field in ("tsAliases", "tsName"):
+            with self.subTest(field=field):
+                spec = json.loads(generator.SPEC_PATH.read_text(encoding="utf-8"))
+                if field == "tsAliases":
+                    spec[field] = {"REBOOT": "SYSTEM_REBOOT"}
+                else:
+                    spec["commands"][0][field] = "OTHER_NAME"
+                with self.assertRaisesRegex(generator.SpecError, field):
+                    generator.ProtocolSpec.from_dict(spec)
+
     @unittest.skipUnless(shutil.which("c++"), "C++ compiler unavailable")
     def test_generated_arduino_headers(self):
         spec = json.loads(generator.SPEC_PATH.read_text(encoding="utf-8"))
@@ -97,15 +108,30 @@ class WireContract(unittest.TestCase):
         keys = ("END", "ESCAPE", "ESCAPED_END", "ESCAPED_ESCAPE")
         self.assertEqual(bytes(wire["MSGPACK_FRAME_" + key] for key in keys), b"\xc0\xdb\xdc\xdd")
 
+    @unittest.skipUnless(shutil.which("c++"), "C++ compiler unavailable")
     def test_uart_recovery_traces(self):
         shared = Path(__file__).resolve().parents[1] / "shared"
         traces = json.loads((shared / "lsh_protocol_golden_payloads.json").read_text())["uartRecovery"]
-        self.assertTrue(traces)
-        for name, trace in traces.items():
-            with self.subTest(name=name):
-                self.assertEqual(len(bytes.fromhex(trace["uart"])), len(trace["events"]))
-                self.assertRegex(trace["events"], r"^[.D]*F$")
-                self.assertIn(len(bytes.fromhex(trace["recovered"])), (1, 2))
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "uart"
+            subprocess.run(
+                ["c++", "-std=c++17", "-I", str(shared), "-o", str(binary),
+                 str(Path(__file__).with_name("uart.cpp"))],
+                check=True,
+            )
+            def receive(stream):
+                return subprocess.run(
+                    [str(binary)], input=stream, capture_output=True, check=True,
+                ).stdout
+
+            for name, trace in traces.items():
+                with self.subTest(name=name):
+                    stream = bytes.fromhex(trace["uart"])
+                    events = trace["events"].encode("ascii")
+                    self.assertEqual(receive(stream), events + bytes.fromhex(trace["recovered"]))
+                    self.assertEqual(receive(stream[:-1]), events[:-1])
+            # Each complete frame is delivered exactly once before the next one.
+            self.assertEqual(receive(bytes.fromhex("c001c0c002c0")), b"..F\x01..F\x02")
 
     def test_golden_payloads_and_wire_vectors(self):
         shared = Path(__file__).resolve().parents[1] / "shared"
@@ -114,6 +140,12 @@ class WireContract(unittest.TestCase):
         validator = validator_for(schema)
         validator.check_schema(schema)
         validate = validator(schema).validate
+        self.assertTrue(golden["uartRecovery"])
+        for name, trace in golden["uartRecovery"].items():
+            with self.subTest(recovery=name):
+                self.assertEqual(len(bytes.fromhex(trace["uart"])), len(trace["events"]))
+                self.assertRegex(trace["events"], r"^[.D]*F$")
+                self.assertIn(len(bytes.fromhex(trace["recovered"])), (1, 2))
         for name, payload in golden["payloads"].items():
             with self.subTest(example=name):
                 validate(payload)
