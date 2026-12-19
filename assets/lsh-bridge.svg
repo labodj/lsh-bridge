@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Labo Smart Home Bridge"
+     color="#0b4248" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #6ee0ca }
+      .edge { stroke: #0d1117 }
+      .light { fill: #ffb33f }
+    }
+  </style>
+  <g class="edge" stroke="#fff">
+    <use href="#home" stroke-width="27"/>
+    <use href="#wire" stroke-width="17"/>
+    <use href="#nodes" stroke-width="5"/>
+  </g>
+  <g stroke="currentColor" stroke-width="21">
+    <path id="home" d="m17 120 95-82q16-14 32 0l95 82M40 104v81q0 30 30 30h36m110-111v81q0 30-30 30h-36"/>
+    <g stroke-width="12">
+      <path id="wire" d="M92 96q36-34 72 0m-56 15q20-18 40 0"/>
+    </g>
+  </g>
+  <g id="nodes" fill="currentColor">
+    <circle cx="128" cy="126" r="7"/>
+  </g>
+  <path class="light" fill="#ffa329" d="M63 150q0-6 6-6h118q6 0 6 6v5q0 6-6 6h-5v17q0 7-7 7h-8q-5 0-7-6c-7-27-57-27-64 0q-2 6-7 6h-8q-7 0-7-7v-17h-5q-6 0-6-6Z"/>
+</svg>

@@ -1,8 +1,8 @@
-<h1 align="center"><picture><source media="(prefers-color-scheme: dark)"
-  srcset="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge-dark.webp"
-><img width="96" height="96" alt=""
-  src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.webp"
-></picture><br>Labo Smart Home Bridge</h1>
+<h1 align="center">
+  <img width="96" height="96" alt=""
+    src="https://raw.githubusercontent.com/labodj/lsh-bridge/main/assets/lsh-bridge.svg"><br>
+  Labo Smart Home Bridge
+</h1>
 
 <p align="center">
   <a href="https://homieiot.github.io/"><img
@@ -156,8 +156,8 @@ and sends it to an MQTT broker. A command from an app travels back over the same
 connection.
 
 <picture>
-  <source media="(max-width: 640px)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home/main/assets/how-it-works-mobile.webp">
-  <img src="https://raw.githubusercontent.com/labodj/labo-smart-home/main/assets/how-it-works.webp"
+  <source media="(max-width: 640px)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home/main/assets/how-it-works-mobile.svg">
+  <img src="https://raw.githubusercontent.com/labodj/labo-smart-home/main/assets/how-it-works.svg"
     alt="The Core switches a light locally. The optional Bridge adds MQTT.">
 </picture>
 

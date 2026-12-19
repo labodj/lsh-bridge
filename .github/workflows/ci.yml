@@ -58,7 +58,7 @@ jobs:
             if git diff --no-renames --quiet "$range" -- . \
                ':(exclude)CITATION.cff' ':(exclude,glob)*.md' \
                ':(exclude,glob)docs/**/*.md' ':(exclude,glob)examples/**/*.md' ':(exclude,glob).github/releases/*.md' \
-               ':(exclude,glob)assets/**/*.webp' ':(exclude,glob)images/**/*.webp' ':(exclude).markdownlint-cli2.yaml'; then
+               ':(exclude,glob)assets/**/*.webp' ':(exclude,glob)assets/**/*.svg' ':(exclude,glob)images/**/*.webp' ':(exclude).markdownlint-cli2.yaml'; then
               docs=true
             elif git diff --no-renames --quiet "$range" -- . \
                ':(exclude,glob)test/**' ':(exclude,glob)src/bridge_runtime_diagnostics.*pp' \
