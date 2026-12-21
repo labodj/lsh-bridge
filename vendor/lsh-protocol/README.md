@@ -1,8 +1,8 @@
-<h1 align="center"><picture><source media="(prefers-color-scheme: dark)"
-  srcset="https://raw.githubusercontent.com/labodj/lsh-protocol/main/assets/lsh-protocol-dark.webp"
-><img width="96" height="96" alt=""
-  src="https://raw.githubusercontent.com/labodj/lsh-protocol/main/assets/lsh-protocol.webp"
-></picture><br>Labo Smart Home Protocol</h1>
+<h1 align="center">
+  <img width="96" height="96" alt=""
+    src="https://raw.githubusercontent.com/labodj/lsh-protocol/main/assets/lsh-protocol.svg"><br>
+  Labo Smart Home Protocol
+</h1>
 
 <p align="center">
   <a href="https://github.com/labodj/lsh-protocol/actions/workflows/ci.yml"><img
@@ -192,51 +192,77 @@ TLS, network isolation, serial trust boundaries, and operating-system controls.
 
 ## Consumer Integration
 
-Each consumer repository vendors this repo at `vendor/lsh-protocol` through
-`git subtree`.
+Core, Bridge and Coordinator each ship a complete copy in `vendor/lsh-protocol`.
+Ordinary builds and local checks need only the consumer repository. Updating
+a copy and regenerating the files used by that consumer are separate steps.
 
-For stable external integrations, vendor a released tag:
+### Choose the revision once
 
-```bash
-git remote add lsh-protocol git@github.com:labodj/lsh-protocol.git || git remote set-url lsh-protocol git@github.com:labodj/lsh-protocol.git
-git fetch lsh-protocol
-git subtree add --prefix=vendor/lsh-protocol lsh-protocol <tag> --squash
-```
-
-To update an existing vendored copy:
+In a clean protocol checkout at the chosen release, run the checks below with
+the [test dependencies](#generator-usage) installed. Use the protocol's own
+tag. A tag with the same name in a consumer can refer to a different commit.
 
 ```bash
-git remote add lsh-protocol git@github.com:labodj/lsh-protocol.git || git remote set-url lsh-protocol git@github.com:labodj/lsh-protocol.git
-git fetch lsh-protocol
-git subtree pull --prefix=vendor/lsh-protocol lsh-protocol <tag> --squash
+tag=v3.0.1
+protocol=$(git rev-parse --show-toplevel)
+revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+tree=$(git rev-parse "$revision^{tree}")
+git status --short --untracked-files=all
+test "$(git rev-parse HEAD)" = "$revision"
+python3 tools/generate_lsh_protocol.py --check
+python3 -m unittest discover -s tests
 ```
 
-If the consumer repository already has regenerated protocol outputs or other
-local protocol-related edits, stash those files before the subtree pull and
-restore them afterwards. The subtree operation must update only
-`vendor/lsh-protocol`; consumer-generated files should be regenerated or
-restored as a separate step.
+Keep this shell open and reuse the same absolute path, commit and tree for
+every consumer. Stop on any failed check or unexpected local change. For
+coordinated work before a release, select one reviewed commit instead of a
+tag and run the same checks from that revision.
 
-Use `main` only when you are intentionally coordinating unreleased protocol work
-across multiple LSH repositories:
+### Import into each selected consumer
+
+From the consumer root, inspect `git status --short --untracked-files=all`.
+Use a clean checkout to keep personal edits separate. A subtree merge creates
+a local commit. Skip the import if the recorded tree already matches.
 
 ```bash
-git remote add lsh-protocol git@github.com:labodj/lsh-protocol.git || git remote set-url lsh-protocol git@github.com:labodj/lsh-protocol.git
-git fetch lsh-protocol
-git subtree pull --prefix=vendor/lsh-protocol lsh-protocol main --squash
+git fetch --no-tags "$protocol" "$revision"
+git subtree merge --prefix=vendor/lsh-protocol --squash "$revision"
 ```
 
-After updating the vendored copy, regenerate or verify the target-specific files
-from the consumer repository:
+For the first import into a new repository, use `git subtree add` in place of
+`git subtree merge`. Check the complete committed tree and the working copy
+separately. The following comparison must succeed and the status must be empty.
 
 ```bash
-python3 tools/update_lsh_protocol.py
-python3 tools/update_lsh_protocol.py --check
+test "$(git rev-parse HEAD:vendor/lsh-protocol)" = "$tree"
+git status --short --untracked-files=all -- vendor/lsh-protocol
 ```
 
-Consumer wrappers should default to the vendored subtree. Use `--protocol-root`
-or `LSH_PROTOCOL_ROOT` only when you explicitly want to test against a local
-protocol checkout.
+### Regenerate from the imported copy
+
+Run both commands from the consumer root. The explicit path takes precedence
+over `LSH_PROTOCOL_ROOT`. A check against a different checkout can otherwise
+accept files that are stale relative to the vendored copy.
+
+```bash
+python3 tools/update_lsh_protocol.py --protocol-root vendor/lsh-protocol
+python3 tools/update_lsh_protocol.py --protocol-root vendor/lsh-protocol --check
+git diff
+git status --short --untracked-files=all
+```
+
+Review new files and any leftovers from other revisions. The check verifies
+expected outputs only. A second generation should leave the files unchanged.
+Run the consumer tests. For coordinated updates, also run
+`python3 tools/check_consumer_drift.py` from the selected protocol checkout
+with all three consumers alongside it, or pass `--workspace /path/to/parent`.
+That comparison covers the manifest, while the tree comparison above includes
+documentation and every other tracked file.
+
+To experiment in one consumer, point the generator at another checkout with
+`--protocol-root ../lsh-protocol`. This leaves the subtree intact. To return,
+repeat the commands in this section and review any remaining files before
+deciding which to keep.
 
 ## Generator Usage
 
@@ -317,12 +343,9 @@ When the wire contract changes:
 4. Run `python3 tools/generate_lsh_protocol.py --check`.
 5. Confirm the manifest changed only because the spec, golden examples, shared
    artifacts, or expected consumer artifacts changed.
-6. Propagate the vendored protocol copy into consumer repositories with
-   `git subtree`, stashing local generated protocol outputs first when needed.
-7. Restore or regenerate each consumer's protocol outputs, then run its
-   protocol update/check command.
-8. Commit the spec, generated docs, schema, manifest, and consumer-generated
-   outputs together in the appropriate repositories.
+6. Record the spec, generated docs, schema and manifest together in the
+   protocol repository. Follow [consumer integration](#consumer-integration)
+   for that revision and review each consumer's generated changes separately.
 
 ## Versioning
 
