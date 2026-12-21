@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Labo Smart Home Protocol"
+     color="#0b4248" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      svg { color: #6ee0ca }
+      .edge { stroke: #0d1117 }
+      .signal { stroke: #ffb33f }
+    }
+  </style>
+  <g class="edge" stroke="#fff">
+    <use href="#home" stroke-width="27"/>
+    <use href="#wire" stroke-width="19"/>
+  </g>
+  <g stroke="currentColor" stroke-width="21">
+    <path id="home" d="m17 120 95-82q16-14 32 0l95 82M40 104v81q0 30 30 30h36m110-111v81q0 30-30 30h-36"/>
+    <g stroke-width="14">
+      <path id="wire" d="m88 109-24 27 24 27m80-54 24 27-24 27"/>
+    </g>
+  </g>
+  <path class="signal" stroke="#ffa329" stroke-width="12" d="M89 136h18v-30h21v60h21v-30h18"/>
+</svg>
