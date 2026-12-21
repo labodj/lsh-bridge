@@ -42,10 +42,12 @@ for the reply fields.
 ## Board and UART
 
 A Wi-Fi ESP32 board needs Arduino support in your PlatformIO platform and a free UART.
-Set `board`, `CONFIG_ARDCOM_SERIAL_RX_PIN` and `CONFIG_ARDCOM_SERIAL_TX_PIN` together.
-Use Arduino pin numbers. The pins must differ. On boards using GPIO numbering the
-compiler also checks input and output capability. Check your module's pinout for flash,
-PSRAM, USB, strapping and other board-specific uses before connecting anything.
+In the example, set `board`, `rx_pin` and `tx_pin` together under `[hardware]` in
+`platformio.local.ini`. The base file supplies the ESP32-S3 N16R2 defaults and passes
+the pin values to `CONFIG_ARDCOM_SERIAL_RX_PIN` and `CONFIG_ARDCOM_SERIAL_TX_PIN`. Use
+Arduino pin numbers. The pins must differ. On boards using GPIO numbering the compiler
+also checks input and output capability. Check your module's pinout for flash, PSRAM,
+USB, strapping and other board-specific uses before connecting anything.
 
 The example uses LittleFS. `min_spiffs.csv` is the name of the partition table provided
 by the platform. Keep the table consistent with the bootloader and existing flash layout
@@ -158,20 +160,29 @@ deadline after the clock wraps. The state publish window supports 0..536,870,911
 because a burst can delay publication for up to four windows. Use zero for immediate
 state publication.
 
-| Macro                                        | Default                                | What it affects                                                                |
-| -------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------ |
-| `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS`       | `500U`                                 | Delay between repeated `REQUEST_DETAILS` and `REQUEST_STATE` requests          |
-| `CONFIG_TOPOLOGY_SAVE_RETRY_INTERVAL_MS`     | `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS` | Delay between repeated NVS save attempts during topology migration             |
-| `CONFIG_TOPOLOGY_REBOOT_GRACE_MS`            | `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS` | Grace window before rebooting after a successful topology save                 |
-| `CONFIG_STATE_RECONCILE_INTERVAL_MS`         | `60000U`                               | Request a fresh snapshot after this long without STATE, even if PINGs continue |
-| `CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS`    | `40U`                                  | Quiet window before received authoritative state is mirrored to MQTT and Homie |
-| `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY`         | `8U`                                   | Complete MQTT frames buffered while the serial side is busy                    |
-| `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP`          | `8U`                                   | Queued MQTT commands drained in one loop iteration while the UART is idle      |
-| `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS` | `50U`                                  | Quiet window used to coalesce actuator writes before transmission              |
-| `CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS`    | Unset                                  | Optional per-output write spacing and priority for local changes               |
-| `CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS`     | `1000U`                                | Maximum lifetime of one unstable pending actuator batch                        |
-| `CONFIG_ACTUATOR_COMMAND_MAX_MUTATION_COUNT` | `32U`                                  | Maximum accepted mutations merged into one pending actuator batch              |
-| `CONFIG_LSH_BRIDGE_DISABLE_RESET_TRIGGER`    | `0`                                    | Default for `BridgeOptions::disableResetTrigger`                               |
+| Macro                                        | Default  | What it affects                                                                |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------------------ |
+| `CONFIG_BOOTSTRAP_REQUEST_INTERVAL_MS`       | `500U`   | Wait after a successful request during startup or recovery                     |
+| `CONFIG_SERIAL_REQUEST_TX_RETRY_MS`          | `250U`   | Wait after an incomplete or refused details or state request on the UART       |
+| `CONFIG_STATE_REFRESH_TIMEOUT_MS`            | `500U`   | Reply deadline for one complete state request while synchronized               |
+| `CONFIG_MQTT_RETRY_INTERVAL_MS`              | `500U`   | Delay before retrying failed subscriptions and retained publications           |
+| `CONFIG_TOPOLOGY_SAVE_RETRY_INTERVAL_MS`     | `500U`   | Delay from completion of a failed NVS save to the next attempt                 |
+| `CONFIG_TOPOLOGY_REBOOT_GRACE_MS`            | `500U`   | Maximum time from a successful save to the reboot request                      |
+| `CONFIG_STATE_RECONCILE_INTERVAL_MS`         | `60000U` | Request a fresh snapshot after this long without STATE, even if PINGs continue |
+| `CONFIG_STATE_PUBLISH_SETTLE_INTERVAL_MS`    | `40U`    | Quiet window before received authoritative state is mirrored to MQTT and Homie |
+| `CONFIG_MQTT_COMMAND_QUEUE_CAPACITY`         | `8U`     | Complete MQTT frames buffered while the serial side is busy                    |
+| `CONFIG_MQTT_MAX_COMMANDS_PER_LOOP`          | `8U`     | Queued MQTT commands drained in one loop iteration while the UART is idle      |
+| `CONFIG_ACTUATOR_COMMAND_SETTLE_INTERVAL_MS` | `50U`    | Quiet window used to coalesce actuator writes before transmission              |
+| `CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS`    | Unset    | Optional per-output write spacing and priority for local changes               |
+| `CONFIG_ACTUATOR_COMMAND_MAX_PENDING_MS`     | `1000U`  | Maximum lifetime of one unstable pending actuator batch                        |
+| `CONFIG_ACTUATOR_COMMAND_MAX_MUTATION_COUNT` | `32U`    | Maximum accepted mutations merged into one pending actuator batch              |
+| `CONFIG_LSH_BRIDGE_DISABLE_RESET_TRIGGER`    | `0`      | Default for `BridgeOptions::disableResetTrigger`                               |
+
+These deadlines are independent. Changing bootstrap to `250U` leaves the reconciliation
+interval at 60 seconds and the reply deadline at 500 ms. A longer reply deadline gives a
+slow controller more time to respond and extends the window during which the bridge may
+still accept actuator writes. See
+[state recovery](https://github.com/labodj/lsh-bridge/blob/main/docs/runtime-behavior.md#recovering-a-missing-state).
 
 Leave `CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS` unset to keep the default timing and
 memory layout. For controllers with a relay debounce, choose a positive interval

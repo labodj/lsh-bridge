@@ -28,6 +28,7 @@
 
 #include "constants/transport.hpp"
 #include "communication/msgpack_frame_receiver.hpp"
+#include "communication/uart_writer.hpp"
 
 namespace lsh::bridge::transport
 {
@@ -41,7 +42,7 @@ using MsgPackFrameReceiver =
 class MsgPackFrameWriter final : public Print
 {
 private:
-    HardwareSerial &serial;  //!< UART used to emit the framed payload.
+    UartWriter serial;  //!< Use the same byte-count checks for framing and payload.
 
     [[nodiscard]] auto writeEscapedByte(std::uint8_t byte) -> bool;
 

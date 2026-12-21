@@ -55,7 +55,9 @@ struct FakeHomie
     void setIdle(bool)
     {}
     void loop()
-    {}
+    {
+        client.drain();
+    }
     void setup()
     {
         if (connected)

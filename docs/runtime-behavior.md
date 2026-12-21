@@ -35,9 +35,9 @@ During startup:
 - the cache record uses an explicit byte format with magic, version and checksum
 - old or invalid cache records are ignored and rebuilt from the controller
 - actuator runtime `STATE` is never persisted
-- after startup, the bridge retries `REQUEST_DETAILS` at the configured bootstrap
-  interval
-- once details are confirmed, it retries `REQUEST_STATE` at the same interval
+- the bridge requests details immediately, then state as soon as details are confirmed
+- while waiting for either reply it repeats a complete request at the bootstrap interval
+  (500 ms by default)
 - the bridge is fully synchronized only after both phases complete
 - device-level `SET_*` writes are rejected while the runtime is not synchronized
 
@@ -60,22 +60,50 @@ If the controller later reports a different topology:
 - after the save succeeds, the bridge requests one controlled reboot
 - on the next boot, MQTT topics and Homie nodes are rebuilt from the new topology
 
-The first accepted change is persisted. The next boot queries the controller again
-before accepting writes, so a newer topology is checked against that saved model.
+After a failed save the bridge waits 500 ms by default before trying again. Only a
+successful save starts the reboot window (500 ms by default). During this window the
+bridge retries the diagnostic at most every 50 ms and allows up to 150 ms for an
+accepted publish to drain. The hard deadline applies even if MQTT disconnects.
+Acceptance by the client does not guarantee delivery. The next boot queries the
+controller again before accepting writes.
 
 ### Recovering a missing state
 
-A device can answer PING while an earlier state update was lost. After 60 seconds
-without a valid STATE, the bridge requests one snapshot. A missing reply for one
-bootstrap interval suspends writes until a fresh snapshot arrives. An undecodable frame
-also triggers recovery. Each frame must contain one complete object, with only
-whitespace permitted after JSON.
+Each valid `STATE` restarts the reconciliation interval, even if its bits are unchanged.
+`PING` only updates connectivity. After the link expires, even a ping waiting in the
+serial buffer cannot restore writes. A fresh snapshot can restore synchronization in the
+same loop that detected a bad frame. Commands queued before the error are still
+discarded. After 60 seconds of silence from `STATE` the synchronized bridge requests one
+snapshot. A read preserves pending writes. The following defaults govern what happens
+next.
 
-Reading the state preserves accepted actuator writes. A pending publication can satisfy
-that read. Duplicate snapshots do not restart the publication delay. Continuous changes
-are published after at most four settle windows (160 ms by default) while connected. If
-a publication fails, the bridge retries only the missing destinations once per bootstrap
-interval, using the latest state.
+- A complete request starts a 500 ms reply deadline. Serial input is processed first, so
+  a valid state handled at the deadline wins. Otherwise the bridge suspends writes,
+  discards pending batches and immediately requests recovery.
+- A partial or refused UART request starts a separate 250 ms retry delay, including
+  during startup and recovery. The reply timer starts only after a complete write. Two
+  consecutive refusals while synchronized suspend writes even if pings continue. On
+  ESP32 with the built-in `Serial1` or `Serial2` the bridge checks the byte count from
+  the UART driver, including delimiters and escape sequences. A custom serial object
+  must report short writes itself. An accepted write can still lose its reply.
+- A valid snapshot restores synchronization once topology is confirmed. An undecodable
+  frame also triggers recovery. Each frame must contain one complete object, with only
+  whitespace permitted after JSON.
+
+MQTT reconnects leave serial deadlines intact. A queued publication can satisfy a read.
+Duplicate snapshots do not restart the publication delay. Continuous changes are
+published after at most four settle windows (160 ms by default) while connected. After a
+refusal the bridge retries just the outstanding subscriptions or retained destinations
+every 500 ms by default, using the latest state. A failed cached `REQUEST_DETAILS` or
+`REQUEST_STATE` reply can therefore wait for MQTT without extra serial traffic.
+
+The bridge waits for a successful MQTT SUBACK on both its device and service filters
+before accepting LSH actuator writes. It retries only refused filters. The client
+handles retransmission of a pending request. A command that started before confirmation
+is discarded even if its last fragment arrives later. Check the broker permissions on
+both filters if reads work but LSH writes do not. A missing subscription or a failed
+`conf` publication does not delay a valid state update. Homie manages its own property
+subscriptions.
 
 ## Actuator Command Coalescing
 
@@ -258,10 +286,9 @@ service command is accepted but there is no authoritative device identity to pub
 under.
 
 Service-topic `BOOT` refreshes the MQTT-side retained mirror from the current controller
-cache. Repeated `BOOT` requests in the same connected MQTT session are suppressed after
-a complete fresh mirror has already been published. The suppression is cleared on MQTT
-disconnect, controller desynchronization, topology migration and fresh controller-backed
-state, so reconnects and real state changes still trigger a full republish.
+cache. Repeated requests share the pending retry and are suppressed once the mirror is
+fresh. Reconnecting restores the complete mirror. Ordinary state changes update the
+retained state and just the affected Homie properties.
 
 The `controller_connected` field becomes `true` only after the bridge has decoded at
 least one valid controller frame in the current boot session and that frame is inside
@@ -307,6 +334,9 @@ not publish MQTT while already inside the MQTT client's message callback.
 Diagnostic kinds currently emitted:
 
 - `stale_command_dropped`
+- `actuator_batch_cancelled`
+- `serial_request_failed`
+- `state_refresh_timeout`
 - `actuator_command_storm_dropped`
 - `mqtt_queue_overflow`
 - `mqtt_command_rejected`
@@ -319,6 +349,19 @@ Diagnostic kinds currently emitted:
 The `count` field reports SET commands rejected because their original controller
 session was unavailable or had already ended. A service-topic request remains
 independent of this check.
+
+### Synchronization faults
+
+The `count` field in `actuator_batch_cancelled` counts pending batches discarded on
+session loss or desynchronization. One batch can contain several commands.
+`serial_request_failed` counts incomplete UART requests for details or state.
+`state_refresh_timeout` counts complete refresh requests that received no valid reply by
+the deadline while synchronized.
+
+The bridge aggregates these counts and `stale_command_dropped`, with at most one
+publication attempt per kind per second. Counts saturate at 65,535. The three
+synchronization counts survive MQTT reconnects until the local client accepts them or
+the bridge reboots.
 
 ### `actuator_command_storm_dropped`
 
@@ -396,8 +439,7 @@ Notes:
 - when MQTT uses MessagePack, the wire encoding is MessagePack but the logical structure
   is the same
 - queue overflow and command-rejection diagnostics are aggregated before publish
-- pending bridge-local diagnostics are cleared when MQTT disconnects, so stale warnings
-  are not replayed after reconnect
+- session-specific command warnings are cleared when MQTT disconnects
 
 ### `homie_command_rejected`
 

@@ -36,6 +36,7 @@
 #include "communication/json_commands.hpp"
 #include "communication/msgpack_commands.hpp"
 #include "communication/packed_state.hpp"
+#include "communication/uart_writer.hpp"
 #include "constants/controller_serial.hpp"
 #include "constants/communication_protocol.hpp"
 #include "constants/configs/ping.hpp"
@@ -53,6 +54,7 @@ using lsh::bridge::communication::packedStateByteCount;
 using lsh::bridge::communication::packedStateByteFromBits;
 using lsh::bridge::communication::writeAsciiLiteral;
 using lsh::bridge::communication::writeUint8Decimal;
+using lsh::bridge::transport::UartWriter;
 #ifdef CONFIG_MSG_PACK_ARDUINO
 using lsh::bridge::transport::MsgPackFrameConsumeResult;
 using lsh::bridge::transport::MsgPackFrameWriter;
@@ -379,7 +381,7 @@ auto ControllerSerialLink::sendJson(constants::payloads::StaticType payloadType)
         {
             return false;
         }
-        const std::size_t writtenBytes = this->serial->write(payloadToSend.data(), payloadToSend.size());
+        const std::size_t writtenBytes = UartWriter(*serial).write(payloadToSend.data(), payloadToSend.size());
         if (writtenBytes != payloadToSend.size())
         {
             txIncomplete = writtenBytes != 0U;
@@ -428,7 +430,8 @@ auto ControllerSerialLink::sendJson(const JsonDocument &json) -> bool
         return false;
     }
 #else
-    lsh::bridge::communication::CheckedWriter<Print> checkedWriter(*this->serial);
+    UartWriter writer(*serial);
+    lsh::bridge::communication::CheckedWriter<UartWriter> checkedWriter(writer);
     const std::size_t writtenPayloadBytes = serializeJson(json, checkedWriter);
     // Append the newline delimiter ONLY for JSON-based communication.
     // MsgPack doesn't need it.
@@ -464,9 +467,10 @@ auto ControllerSerialLink::sendJson(const char *buffer, size_t length) -> bool
         return false;
     }
 #else
-    const std::size_t writtenPayloadBytes = this->serial->write(reinterpret_cast<const uint8_t *>(buffer), length);
+    UartWriter writer(*serial);
+    const std::size_t writtenPayloadBytes = writer.write(reinterpret_cast<const uint8_t *>(buffer), length);
     // Append the newline delimiter ONLY for JSON-based communication.
-    const std::size_t writtenDelimiterBytes = writtenPayloadBytes == length ? this->serial->write("\n", 1) : 0U;
+    const std::size_t writtenDelimiterBytes = writtenPayloadBytes == length ? writer.write('\n') : 0U;
     if (writtenPayloadBytes != length || writtenDelimiterBytes != 1U)
     {
         txIncomplete = writtenPayloadBytes != 0U;
@@ -508,7 +512,8 @@ auto ControllerSerialLink::sendSetStateCommand(const DesiredActuatorStateBitset 
         return false;
     }
 #else
-    lsh::bridge::communication::CheckedWriter<Print> checkedWriter(*this->serial);
+    UartWriter writer(*serial);
+    lsh::bridge::communication::CheckedWriter<UartWriter> checkedWriter(writer);
     lsh::bridge::communication::writeJsonPackedState(checkedWriter, Command::SET_STATE, byteCount, packedByte);
     writeAsciiLiteral(checkedWriter, "\n");
     if (checkedWriter.failed())
@@ -552,7 +557,8 @@ auto ControllerSerialLink::sendClickCommand(lsh::bridge::protocol::Command comma
         return false;
     }
 #else
-    lsh::bridge::communication::CheckedWriter<Print> checkedWriter(*this->serial);
+    UartWriter writer(*serial);
+    lsh::bridge::communication::CheckedWriter<UartWriter> checkedWriter(writer);
     writeAsciiLiteral(checkedWriter, "{\"p\":");
     writeUint8Decimal(checkedWriter, static_cast<std::uint8_t>(command));
     writeAsciiLiteral(checkedWriter, ",\"t\":");
@@ -952,9 +958,10 @@ void ControllerSerialLink::processPendingActuatorBatch()
  *          and must forget any MQTT-side desired state until a fresh
  *          controller-backed snapshot is available again.
  */
-void ControllerSerialLink::clearPendingActuatorBatch()
+auto ControllerSerialLink::clearPendingActuatorBatch() -> bool
 {
     this->lockActuatorCommandState();
+    const bool discarded = this->actuatorCommandBatchPending;
 #ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
     // A replacement topology may reuse a compact index for another output.
     this->actuatorActivitySeen.reset();
@@ -963,6 +970,7 @@ void ControllerSerialLink::clearPendingActuatorBatch()
 #endif
     this->clearPendingActuatorBatchLocked();
     this->unlockActuatorCommandState();
+    return discarded;
 }
 
 /**
@@ -1424,7 +1432,7 @@ bool ControllerSerialLink::beginTransmission()
 #else
         constexpr std::uint8_t abortFrame[] = {'!', '\n'};
 #endif
-        if (serial->write(abortFrame, sizeof(abortFrame)) != sizeof(abortFrame))
+        if (UartWriter(*serial).write(abortFrame, sizeof(abortFrame)) != sizeof(abortFrame))
         {
             return false;
         }

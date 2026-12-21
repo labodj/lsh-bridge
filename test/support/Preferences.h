@@ -1,4 +1,5 @@
 #pragma once
+#include <Arduino.h>
 #include <cstdint>
 #include <vector>
 #include <cstring>
@@ -6,6 +7,7 @@ struct Preferences
 {
     inline static std::vector<std::uint8_t> bytes;
     inline static int writes = 0;
+    inline static std::uint32_t writeDelay = 0;
     inline static bool rejectWrites = false;
     bool begin(const char *, bool)
     {
@@ -16,6 +18,7 @@ struct Preferences
     std::size_t putBytes(const char *, const void *data, size_t sz)
     {
         ++writes;
+        fakeTick += writeDelay;
         if (rejectWrites)
             return 0;
         auto p = (const uint8_t *)data;

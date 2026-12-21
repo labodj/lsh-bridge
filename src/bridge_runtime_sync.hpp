@@ -40,9 +40,29 @@ enum class BootstrapPhase : std::uint8_t
     TOPOLOGY_MIGRATION_PENDING_REBOOT  //!< A new topology was staged and the bridge now waits for a controlled reboot.
 };
 
-/**
- * @brief Hot bridge/runtime flags and timestamps that are touched repeatedly in the main loop.
- */
+// Only one read can be in flight. Its phase determines which deadline is active.
+enum class ReadStep : std::uint8_t
+{
+    Idle,
+    RetryTx,
+    AwaitReply
+};
+
+struct ControllerRead
+{
+    std::uint32_t completedMs = 0U;  //!< End of the last UART write attempt, including a partial write.
+    ReadStep step = ReadStep::Idle;
+};
+
+inline void countSyncFault(std::uint16_t &count)
+{
+    if (count < UINT16_MAX)
+    {
+        ++count;
+    }
+}
+
+/** @brief Controller synchronization state owned by the main loop. */
 struct RuntimeHotState
 {
     BootstrapPhase bootstrapPhase = BootstrapPhase::WAITING_FOR_DETAILS;  //!< Current high-level controller sync phase.
@@ -51,20 +71,21 @@ struct RuntimeHotState
         return bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT;
     }
 
-    bool bootstrapRequestDue = true;  //!< True when the next bootstrap request may be sent immediately.
-    bool refreshRequested = false;    //!< A read must never invalidate a pending write.
-    bool awaitingRefresh = false;
+    bool refreshRequested = false;  //!< A read must never invalidate a pending write.
     bool lshStateDelivered = false;
     bool publishRetryPending = false;
     std::uint32_t lastStateReceivedMs = 0U;
     std::uint32_t firstDirtyMs = 0U;
     std::uint32_t lastPublishAttemptMs = 0U;
-    bool hasPendingTopologySave = false;        //!< True while a changed topology still has to be persisted to NVS.
-    bool isAuthoritativeStateDirty = false;     //!< True after fresh controller state arrived but is not yet mirrored to MQTT/Homie.
-    bool canServeCachedStateRequests = false;   //!< True only after this MQTT session has already seen one fresh controller-backed state.
-    bool mqttMirrorFreshThisSession = false;    //!< True after this MQTT session published a complete fresh retained mirror.
-    bool isControllerConnected = false;         //!< Last known controller connectivity bit, used to detect link transitions.
-    std::uint32_t lastBootstrapRequestMs = 0U;  //!< Real-time timestamp of the last `ASK_DETAILS` or `ASK_STATE`.
+    bool hasPendingTopologySave = false;       //!< True while a changed topology still has to be persisted to NVS.
+    bool isAuthoritativeStateDirty = false;    //!< True after fresh controller state arrived but is not yet mirrored to MQTT/Homie.
+    bool canServeCachedStateRequests = false;  //!< True only after this MQTT session has already seen one fresh controller-backed state.
+    bool mqttMirrorFreshThisSession = false;   //!< True after this MQTT session published a complete fresh retained mirror.
+    bool isControllerConnected = false;        //!< Last known controller connectivity bit, used to detect link transitions.
+    ControllerRead read{};
+    std::uint16_t refusedRequests = 0U;
+    std::uint16_t refreshTimeouts = 0U;
+    std::uint16_t cancelledBatches = 0U;
     std::uint32_t lastTopologySaveAttemptMs = 0U;       //!< Real-time timestamp of the last deferred NVS save attempt.
     std::uint32_t lastAuthoritativeStateUpdateMs = 0U;  //!< Real-time timestamp of the latest accepted authoritative state frame.
 };

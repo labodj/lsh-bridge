@@ -45,17 +45,15 @@ and configuration details.
   [library.json](https://github.com/labodj/lsh-bridge/blob/main/library.json).
 - The package smoke test exports README, `DOCS.md` and `docs/*`; keep links in exported
   Markdown absolute so the PlatformIO Registry rendering stays valid.
-- Verify the vendored protocol snapshot with
-  `python3 tools/update_lsh_protocol.py --check`.
 - Run the host-side MQTT decoder checks with
   `platformio test -e native_json -e native_msgpack`.
-- Refresh the vendored protocol after changes in `lsh-protocol`:
+
+Use the [protocol guide](https://github.com/labodj/lsh-protocol#consumer-integration) to
+import a new revision. Regenerate and check the Bridge files from the local copy at the
+repository root.
 
 ```bash
-git remote add lsh-protocol git@github.com:labodj/lsh-protocol.git || \
-git remote set-url lsh-protocol git@github.com:labodj/lsh-protocol.git
-git fetch lsh-protocol
-git subtree pull --prefix=vendor/lsh-protocol lsh-protocol main --squash
-python3 tools/update_lsh_protocol.py
-python3 tools/update_lsh_protocol.py --check
+python3 tools/update_lsh_protocol.py --protocol-root vendor/lsh-protocol
+python3 tools/update_lsh_protocol.py --protocol-root vendor/lsh-protocol --check
+git status --short --untracked-files=all
 ```

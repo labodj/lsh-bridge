@@ -29,6 +29,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <atomic>
+#include <mutex>
 #include <espMqttClientAsync.h>
 #ifdef ESP32
 #include <esp_attr.h>
@@ -382,6 +383,43 @@ public:
 
     using BootstrapPhase = runtime::BootstrapPhase;
 
+    enum class MqttSync : std::uint8_t
+    {
+        Idle,
+        Details,  //!< Retry just the cached REQUEST_DETAILS reply.
+        Full      //!< Restore the retained mirror independently of subscriptions.
+    };
+
+    struct Subscription
+    {
+        std::uint16_t pendingId = 0U;
+        bool confirmed = false;
+
+        void request(espMqttClientAsync &client, const char *topic, std::uint8_t qos)
+        {
+            // espMqttClient owns retransmission while it awaits a SUBACK.
+            if (!confirmed && pendingId == 0U)
+            {
+                pendingId = client.subscribe(topic, qos);
+            }
+        }
+
+        void acknowledge(std::uint16_t id, bool accepted)
+        {
+            if (id != 0U && id == pendingId)
+            {
+                pendingId = 0U;
+                confirmed = accepted;
+            }
+        }
+    };
+
+    struct DiagnosticRate
+    {
+        std::uint32_t lastMs = 0U;
+        bool attempted = false;
+    };
+
     explicit Impl(BridgeOptions bridgeOptions) :
         serial(resolveSerial(bridgeOptions.serial)), controllerSerialLink(serial, virtualDevice), options(bridgeOptions)
     {
@@ -389,17 +427,23 @@ public:
     }
 
     HardwareSerial *const serial;
-    bool isStarted = false;          //!< True after `begin()` has fully wired serial, Homie and callbacks.
-    bool mqttResyncPending = false;  //!< True while MQTT-side resync still needs another retry after reconnect or publish refusal.
+    bool isStarted = false;  //!< True after `begin()` has fully wired serial, Homie and callbacks.
+    MqttSync mqttSync = MqttSync::Idle;
+    std::mutex subscriptionMutex;
+    Subscription deviceSubscription;
+    Subscription serviceSubscription;
+    std::atomic<bool> subscriptionsReady{false};
+    std::uint32_t lastSubscriptionAttemptMs = 0U;
     bool topologyChangedDiagnosticPending =
         false;  //!< True while `topology_changed` still needs one best-effort MQTT publish before reboot.
     bool bridgeBreadcrumbDiagnosticPending = false;  //!< True while the previous-boot loop breadcrumb still needs to be published.
     std::uint32_t lastMqttResyncAttemptMs = 0U;      //!< Real-time timestamp of the last autonomous MQTT-side resync attempt.
     std::uint32_t topologyRebootPendingSinceMs =
-        0U;  //!< Real-time timestamp of the successful topology save that started the reboot window.
-    std::uint32_t topologyDiagnosticAcceptedMs = 0U;  //!< Real-time timestamp of the accepted `topology_changed` MQTT publish, if any.
-    std::uint32_t previousBridgeLoopPhaseMs = 0U;     //!< Millis value recorded with the previous-boot loop breadcrumb.
-    std::uint32_t previousBridgeBootCount = 0U;       //!< RTC boot counter captured before the current boot increments it.
+        0U;                                    //!< Real-time timestamp of the successful topology save that started the reboot window.
+    std::uint32_t lastTopologyAttemptMs = 0U;  //!< Pace retries until accepted, then measure the flush window.
+    DiagnosticRate staleRate, cancellationRate, refusalRate, timeoutRate;
+    std::uint32_t previousBridgeLoopPhaseMs = 0U;  //!< Millis value recorded with the previous-boot loop breadcrumb.
+    std::uint32_t previousBridgeBootCount = 0U;    //!< RTC boot counter captured before the current boot increments it.
     BridgeLoopPhase previousBridgeLoopPhase = BridgeLoopPhase::Unknown;  //!< Last recorded phase from the previous boot.
     runtime::RuntimeHotState runtimeState{};  //!< Hot controller-sync state grouped for locality and helper passing.
     VirtualDevice virtualDevice{};
@@ -408,7 +452,8 @@ public:
     MqttCommandQueue mqttCommandQueue{};
     MqttCommandAssembler<constants::controllerSerial::MQTT_COMMAND_MESSAGE_MAX_SIZE> mqttCommandAssembler{};
     std::atomic<bool> mqttAssemblyResetPending{false};
-    // Only the loop changes the session. Odd generations accept writes.
+    // Only the loop advances the generation. An odd value means the controller
+    // is ready. The broker can confirm its subscriptions between loop ticks.
     std::atomic<std::uint32_t> writeSession{0U};
     MqttCommandOrigin assemblingOrigin{};  //!< Owned by the MQTT callback.
     std::uint16_t staleWrites = 0U;
@@ -418,7 +463,7 @@ public:
     void updateWriteSession()
     {
         const auto previous = writeSession.load();
-        const bool writable = virtualDevice.isRuntimeSynchronized() && controllerSerialLink.isConnected();
+        const bool writable = virtualDevice.isRuntimeSynchronized() && runtimeState.isControllerConnected;
         if (writable != ((previous & 1U) != 0U))
         {
             writeSession.store(previous + 1U);
@@ -569,16 +614,6 @@ public:
     }
 
     /**
-     * @brief Ask the loop to send the next bootstrap request as soon as allowed.
-     * @details Requests are rate-limited in the main loop so the bridge never
-     *          pounds the controller in a tight retry loop.
-     */
-    void scheduleBootstrapRequestNow()
-    {
-        runtime::scheduleBootstrapRequestNow(runtimeState);
-    }
-
-    /**
      * @brief Enter the phase that waits for fresh authoritative `DEVICE_DETAILS`.
      * @details This is the safest phase after a controller `BOOT` because the
      *          bridge must re-confirm the topology before trusting actuator IDs,
@@ -586,8 +621,8 @@ public:
      */
     void enterWaitingForDetails()
     {
-        runtimeState.mqttMirrorFreshThisSession = false;
         runtime::enterWaitingForDetails(controllerSerialLink, virtualDevice, runtimeState);
+        updateWriteSession();
     }
 
     /**
@@ -600,8 +635,9 @@ public:
      */
     void enterWaitingForState()
     {
-        runtimeState.mqttMirrorFreshThisSession = false;
         runtime::enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
+        // A framing error and a fresh snapshot can both arrive in the same UART read.
+        updateWriteSession();
     }
 
     /**
@@ -668,9 +704,9 @@ public:
      */
     void scheduleMqttResyncNow()
     {
-        mqttResyncPending = true;
+        mqttSync = MqttSync::Full;
         // Make the first attempt due immediately. Tick zero is a valid retry timestamp.
-        lastMqttResyncAttemptMs = timeKeeper::getTime() - constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS;
+        lastMqttResyncAttemptMs = timeKeeper::getTime() - constants::runtime::MQTT_RETRY_INTERVAL_MS;
     }
 
     /**
@@ -686,18 +722,16 @@ public:
         if (!virtualDevice.hasCachedDetails())
         {
             runtimeState.canServeCachedStateRequests = false;
-            runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_DETAILS;
-            scheduleBootstrapRequestNow();
-            mqttResyncPending = false;
+            // A network reconnect must not advance or postpone the current UART deadline.
+            if (runtimeState.bootstrapPhase != BootstrapPhase::WAITING_FOR_DETAILS)
+            {
+                enterWaitingForDetails();
+            }
             return true;
         }
 
-        if (!publishCachedDetails())
-        {
-            runtimeState.canServeCachedStateRequests = false;
-            mqttResyncPending = true;
-            return false;
-        }
+        // A refused config publication must not hide a valid state snapshot.
+        const bool detailsPublished = publishCachedDetails();
 
         const bool controllerStateUsable = virtualDevice.isRuntimeSynchronized() && controllerSerialLink.isConnected();
         if (controllerStateUsable)
@@ -712,24 +746,15 @@ public:
             runtimeState.lastAuthoritativeStateUpdateMs = now - constants::runtime::STATE_PUBLISH_SETTLE_INTERVAL_MS;
             runtimeState.canServeCachedStateRequests = false;
             virtualDevice.requestFullStatePublish();
-            return true;
+            return detailsPublished;
         }
 
         runtimeState.canServeCachedStateRequests = false;
-        virtualDevice.invalidateRuntimeModel();
-        mqttResyncPending = false;
-
-        if (runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS)
-        {
-            scheduleBootstrapRequestNow();
-            return true;
-        }
-
-        if (runtimeState.bootstrapPhase != BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
+        if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
         {
             enterWaitingForState();
         }
-        return true;
+        return detailsPublished;
     }
 
     // Apply topology changes before publishing state so indices refer to the current snapshot.
@@ -756,28 +781,32 @@ public:
      */
     void processPendingMqttResync()
     {
-        if (!mqttResyncPending || !Homie.isConnected() || runtimeState.migrating())
+        if (mqttClient == nullptr || runtimeState.migrating() || !Homie.isConnected())
         {
             return;
         }
 
         const auto now = timeKeeper::getTime();
-        if ((now - lastMqttResyncAttemptMs) < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
+        if (!subscriptionsReady.load() && now - lastSubscriptionAttemptMs >= constants::runtime::MQTT_RETRY_INTERVAL_MS)
+        {
+            lastSubscriptionAttemptMs = now;
+            subscribeMqttTopics();
+        }
+        if (mqttSync == MqttSync::Idle || now - lastMqttResyncAttemptMs < constants::runtime::MQTT_RETRY_INTERVAL_MS)
         {
             return;
         }
 
         lastMqttResyncAttemptMs = now;
-        updateMqttClient();
-        if (!subscribeMqttTopics())
+        if (mqttSync == MqttSync::Details)
         {
+            if (publishCachedDetails())
+            {
+                mqttSync = MqttSync::Idle;
+            }
             return;
         }
-
-        if (softResyncMqttPeer())
-        {
-            mqttResyncPending = false;
-        }
+        mqttSync = softResyncMqttPeer() ? MqttSync::Idle : MqttSync::Details;
     }
 
     /**
@@ -788,6 +817,7 @@ public:
     {
         const bool isConnectedNow = controllerSerialLink.isConnected();
         runtime::refreshControllerConnectivity(isConnectedNow, controllerSerialLink, virtualDevice, runtimeState);
+        updateWriteSession();
     }
 
     /**
@@ -815,17 +845,32 @@ public:
         }
         const auto *topic = MqttTopicsBuilder::mqttOutBridgeTopic.c_str();
         runtime::publishPendingBridgeDiagnostics(controllerSerialLink, mqttCommandQueue, true, true, topic);
-        if (staleWrites != 0U)
+        const auto report = [topic](const char *kind, std::uint16_t &count, DiagnosticRate &rate)
         {
+            if (count == 0U)
+            {
+                return;
+            }
+            if (rate.attempted && timeKeeper::getRealTime() - rate.lastMs < 1000U)
+            {
+                return;
+            }
             StaticJsonDocument<JSON_OBJECT_SIZE(3)> doc;
             doc["event"] = "diagnostic";
-            doc["kind"] = "stale_command_dropped";
-            doc["count"] = staleWrites;
+            doc["kind"] = kind;
+            doc["count"] = count;
             if (MqttPublisher::sendJson(doc, topic, false, constants::mqtt::MQTT_QOS_BRIDGE))
             {
-                staleWrites = 0U;
+                count = 0U;
             }
-        }
+            rate.attempted = true;
+            rate.lastMs = timeKeeper::getRealTime();
+        };
+        // A repeated UART fault must never postpone a newly cancelled batch.
+        report("stale_command_dropped", staleWrites, staleRate);
+        report("actuator_batch_cancelled", runtimeState.cancelledBatches, cancellationRate);
+        report("serial_request_failed", runtimeState.refusedRequests, refusalRate);
+        report("state_refresh_timeout", runtimeState.refreshTimeouts, timeoutRate);
     }
 
     [[nodiscard]] auto publishBridgeBreadcrumbDiagnostic() -> bool
@@ -898,7 +943,15 @@ public:
     void handleDisconnect()
     {
         mqttClient = nullptr;
-        mqttResyncPending = false;
+        mqttSync = MqttSync::Idle;
+        {
+            std::lock_guard<std::mutex> lock(subscriptionMutex);
+            deviceSubscription = {};
+            serviceSubscription = {};
+            subscriptionsReady.store(false);
+        }
+        // Invalidate queued or fragmented writes, preserving controller readiness.
+        writeSession.fetch_add(2U);
         runtimeState.mqttMirrorFreshThisSession = false;
         clearPendingRuntimeState();
         mqttCommandQueue.clear();
@@ -908,57 +961,63 @@ public:
         clearPendingBridgeDiagnostics();
     }
 
-    /**
-     * @brief Retry the next bootstrap request at a slow fixed cadence.
-     * @details The bridge sends at most one `ASK_DETAILS` or `ASK_STATE` per
-     *          retry window. Requests continue even when the controller is
-     *          currently silent so the bridge can discover a freshly powered-on
-     *          or freshly rebooted core without a misleading "connected" guess.
-     *          The fixed cadence keeps the controller firmly in charge and keeps
-     *          bootstrap traffic predictable. A failed UART write also consumes
-     *          a retry window so a busy serial link cannot stall the loop.
-     */
+    // Serial input was processed before this step. A valid STATE at the deadline wins.
     void processBootstrapProgress()
     {
-        if (runtimeState.bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
+        using runtime::ReadStep;
+        using namespace constants::runtime;
+        if (runtimeState.migrating())
         {
             return;
         }
 
         const auto now = timeKeeper::getTime();
-        if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
+        const auto synced = runtimeState.bootstrapPhase == BootstrapPhase::SYNCED;
+        auto &read = runtimeState.read;
+        const auto elapsed = now - read.completedMs;
+        switch (read.step)
         {
-            if (runtimeState.awaitingRefresh)
-            {
-                if (now - runtimeState.lastBootstrapRequestMs < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
-                {
-                    return;
-                }
-                // A missing reply, unlike the read request itself, is a loss of sync.
-                enterWaitingForState();
-                updateWriteSession();
-            }
-            else if (!runtimeState.refreshRequested &&
-                     now - runtimeState.lastStateReceivedMs < constants::runtime::STATE_RECONCILE_INTERVAL_MS)
+        case ReadStep::Idle:
+            if (synced && !runtimeState.refreshRequested && now - runtimeState.lastStateReceivedMs < STATE_RECONCILE_INTERVAL_MS)
             {
                 return;
             }
-        }
-        if (!runtimeState.bootstrapRequestDue &&
-            (now - runtimeState.lastBootstrapRequestMs) < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
-        {
-            return;
+            break;
+        case ReadStep::RetryTx:
+            if (elapsed < SERIAL_REQUEST_TX_RETRY_MS)
+            {
+                return;
+            }
+            break;
+        case ReadStep::AwaitReply:
+            if (elapsed < (synced ? STATE_REFRESH_TIMEOUT_MS : BOOTSTRAP_REQUEST_INTERVAL_MS))
+            {
+                return;
+            }
+            if (synced)
+            {
+                runtime::countSyncFault(runtimeState.refreshTimeouts);
+                enterWaitingForState();
+            }
+            break;
         }
 
-        const auto requestType = runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS
-                                     ? constants::payloads::StaticType::ASK_DETAILS
-                                     : constants::payloads::StaticType::ASK_STATE;
-        runtimeState.lastBootstrapRequestMs = now;
-        runtimeState.bootstrapRequestDue = false;
-        if (controllerSerialLink.sendJson(requestType) && runtimeState.bootstrapPhase == BootstrapPhase::SYNCED)
+        const auto request = runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS
+                                 ? constants::payloads::StaticType::ASK_DETAILS
+                                 : constants::payloads::StaticType::ASK_STATE;
+        const bool sent = controllerSerialLink.sendJson(request);
+        const auto completed = timeKeeper::getRealTime();
+        if (!sent)
         {
-            runtimeState.awaitingRefresh = true;
+            runtime::countSyncFault(runtimeState.refusedRequests);
+            // One busy write is transient. A second refusal leaves even a pinging Core unverifiable.
+            if (synced && read.step == ReadStep::RetryTx)
+            {
+                enterWaitingForState();
+            }
         }
+        read = {completed, sent ? ReadStep::AwaitReply : ReadStep::RetryTx};
+        runtimeState.canServeCachedStateRequests = false;
     }
 
     /**
@@ -980,17 +1039,21 @@ public:
             return;
         }
 
-        const auto now = timeKeeper::getTime();
+        constexpr std::uint32_t retryDiagnosticMs = 50U;
+        auto now = timeKeeper::getRealTime();
         if (!runtimeState.hasPendingTopologySave)
         {
-            if (topologyChangedDiagnosticPending && publishSimpleBridgeDiagnostic(kTopologyChangedDiagnostic))
+            if (topologyChangedDiagnosticPending && Homie.isConnected() &&
+                now - topologyRebootPendingSinceMs < constants::runtime::TOPOLOGY_REBOOT_GRACE_MS &&
+                now - lastTopologyAttemptMs >= retryDiagnosticMs)
             {
-                topologyChangedDiagnosticPending = false;
-                topologyDiagnosticAcceptedMs = now;
+                topologyChangedDiagnosticPending = !publishSimpleBridgeDiagnostic(kTopologyChangedDiagnostic);
+                now = timeKeeper::getRealTime();
+                lastTopologyAttemptMs = now;
             }
 
             const bool diagnosticGraceElapsed =
-                !topologyChangedDiagnosticPending && (now - topologyDiagnosticAcceptedMs) >= kTopologyChangedDiagnosticGraceMs;
+                !topologyChangedDiagnosticPending && (now - lastTopologyAttemptMs) >= kTopologyChangedDiagnosticGraceMs;
             const bool hardDeadlineElapsed = (now - topologyRebootPendingSinceMs) >= constants::runtime::TOPOLOGY_REBOOT_GRACE_MS;
             if (diagnosticGraceElapsed || hardDeadlineElapsed)
             {
@@ -1006,16 +1069,16 @@ public:
         }
 
         topologySaveAttempted = true;
-        runtimeState.lastTopologySaveAttemptMs = now;
         if (!DetailsCacheStore::save(pendingTopologyDetails))
         {
+            runtimeState.lastTopologySaveAttemptMs = timeKeeper::getRealTime();
             return;
         }
 
         runtimeState.hasPendingTopologySave = false;
         topologyChangedDiagnosticPending = true;
-        topologyRebootPendingSinceMs = now;
-        topologyDiagnosticAcceptedMs = 0U;
+        topologyRebootPendingSinceMs = timeKeeper::getRealTime();
+        lastTopologyAttemptMs = topologyRebootPendingSinceMs - retryDiagnosticMs;
     }
 
     /**
@@ -1062,10 +1125,8 @@ public:
      * already published a fresh controller-backed snapshot in the current MQTT
      * session.
      *
-     * @return true if the bridge has a fresh controller-backed state snapshot
-     *         and successfully republishes it from cache.
-     * @return false if the runtime model is stale, the controller link is down,
-     *         device topics are unavailable, or the MQTT publish fails.
+     * @return true when the reply was accepted or queued for MQTT retry.
+     * @return false when the bridge needs an authoritative snapshot.
      */
     [[nodiscard]] auto tryServeCachedStateRequest() -> bool
     {
@@ -1076,7 +1137,19 @@ public:
         }
 
         DPL("Serving REQUEST_STATE directly from the synchronized bridge cache.");
-        return publishAuthoritativeLshState();
+        if (!publishAuthoritativeLshState())
+        {
+            // MQTT backpressure does not make the serial snapshot stale.
+            const auto now = timeKeeper::getTime();
+            runtimeState.canServeCachedStateRequests = false;
+            runtimeState.isAuthoritativeStateDirty = true;
+            runtimeState.lshStateDelivered = false;
+            runtimeState.publishRetryPending = true;
+            runtimeState.firstDirtyMs = now;
+            runtimeState.lastAuthoritativeStateUpdateMs = now - constants::runtime::STATE_PUBLISH_SETTLE_INTERVAL_MS;
+            runtimeState.lastPublishAttemptMs = now;
+        }
+        return true;
     }
 
     [[nodiscard]] auto publishAllHomieNodeStates() -> bool
@@ -1123,7 +1196,7 @@ public:
             return;
         }
 
-        if (!Homie.isConnected() || mqttResyncPending || !virtualDevice.isRuntimeSynchronized())
+        if (!Homie.isConnected() || mqttSync == MqttSync::Full || !virtualDevice.isRuntimeSynchronized())
         {
             return;
         }
@@ -1133,7 +1206,7 @@ public:
         {
             return;
         }
-        if (runtimeState.publishRetryPending && now - runtimeState.lastPublishAttemptMs < constants::runtime::BOOTSTRAP_REQUEST_INTERVAL_MS)
+        if (runtimeState.publishRetryPending && now - runtimeState.lastPublishAttemptMs < constants::runtime::MQTT_RETRY_INTERVAL_MS)
         {
             return;
         }
@@ -1154,7 +1227,7 @@ public:
         }
         runtimeState.publishRetryPending = false;
         runtimeState.isAuthoritativeStateDirty = false;
-        runtimeState.canServeCachedStateRequests = !runtimeState.awaitingRefresh && !runtimeState.refreshRequested;
+        runtimeState.canServeCachedStateRequests = runtimeState.read.step == runtime::ReadStep::Idle && !runtimeState.refreshRequested;
         runtimeState.mqttMirrorFreshThisSession = true;
     }
 
@@ -1295,6 +1368,8 @@ public:
             break;
 
         case HomieEventType::MQTT_READY:
+            updateMqttClient();
+            lastSubscriptionAttemptMs = timeKeeper::getTime() - constants::runtime::MQTT_RETRY_INTERVAL_MS;
             scheduleMqttResyncNow();
             break;
 
@@ -1333,46 +1408,30 @@ public:
      *          subscribed because it is the recovery/control channel used even
      *          before controller topology is known.
      *
-     * @return true if every required subscription for the current runtime phase
-     *         has been accepted by the MQTT client.
-     * @return false if any mandatory subscription request failed.
      */
-    [[nodiscard]] auto subscribeMqttTopics() -> bool
+    void subscribeMqttTopics()
     {
         using constants::mqtt::MQTT_TOPIC_SERVICE;
-
-        // Always unsubscribe first so repeated MQTT_READY events do not leave
-        // duplicate subscriptions behind on reconnect.
+        // subscribe() queues a packet. AsyncTCP can deliver its SUBACK as
+        // soon as the client releases its own lock, before we assign the ID.
+        std::lock_guard<std::mutex> lock(subscriptionMutex);
         if (hasDeviceScopedTopics())
         {
-            mqttClient->unsubscribe(MqttTopicsBuilder::mqttInTopic.c_str());
+            deviceSubscription.request(*mqttClient, MqttTopicsBuilder::mqttInTopic.c_str(), constants::mqtt::MQTT_QOS_DEVICE_COMMANDS);
         }
-        mqttClient->unsubscribe(MQTT_TOPIC_SERVICE);
-
-        bool isDeviceTopicSubscribed = false;
-        if (hasDeviceScopedTopics())
+        else
         {
-            const std::uint16_t deviceTopicPacketId =
-                mqttClient->subscribe(MqttTopicsBuilder::mqttInTopic.c_str(), constants::mqtt::MQTT_QOS_DEVICE_COMMANDS);
-            if (deviceTopicPacketId == 0U)
-            {
-                return false;
-            }
-
-            isDeviceTopicSubscribed = true;
+            deviceSubscription.confirmed = true;  // A new topology takes effect only after a reboot.
         }
+        serviceSubscription.request(*mqttClient, MQTT_TOPIC_SERVICE, constants::mqtt::MQTT_QOS_SERVICE_COMMANDS);
+    }
 
-        const std::uint16_t serviceTopicPacketId = mqttClient->subscribe(MQTT_TOPIC_SERVICE, constants::mqtt::MQTT_QOS_SERVICE_COMMANDS);
-        if (serviceTopicPacketId == 0U)
-        {
-            if (isDeviceTopicSubscribed)
-            {
-                mqttClient->unsubscribe(MqttTopicsBuilder::mqttInTopic.c_str());
-            }
-            return false;
-        }
-
-        return true;
+    void handleSubscriptionAck(std::uint16_t id, bool accepted)
+    {
+        std::lock_guard<std::mutex> lock(subscriptionMutex);
+        deviceSubscription.acknowledge(id, accepted);
+        serviceSubscription.acknowledge(id, accepted);
+        subscriptionsReady.store(deviceSubscription.confirmed && serviceSubscription.confirmed);
     }
 
     /**
@@ -1622,16 +1681,17 @@ public:
             {
                 enterWaitingForDetails();
             }
-            else if (!publishCachedDetails())
+            else if (mqttSync == MqttSync::Idle && !publishCachedDetails())
             {
-                DPL("Dropping REQUEST_DETAILS reply because the MQTT client did not accept the cached topology publish.");
+                mqttSync = MqttSync::Details;
+                lastMqttResyncAttemptMs = timeKeeper::getTime();
             }
             return;
 
         case Command::REQUEST_STATE:
             // Prefer the local cache only when it is known to mirror a controller-
             // backed snapshot from the current session. Otherwise ask the controller.
-            if (!tryServeCachedStateRequest() && controllerSerialLink.isConnected())
+            if (mqttSync != MqttSync::Full && !tryServeCachedStateRequest() && controllerSerialLink.isConnected())
             {
                 requestAuthoritativeStateRefresh();
             }
@@ -1713,12 +1773,16 @@ public:
             // The service-topic BOOT only asks the bridge to refresh its MQTT-side
             // mirror. The main loop already owns the resync pacing logic, so keep
             // this path side-effect free and let the queued loop phase execute it.
-            if (canSuppressServiceBootResync())
+            if (mqttSync != MqttSync::Idle || runtimeState.publishRetryPending || canSuppressServiceBootResync())
             {
-                DPL("Ignoring service-topic BOOT because this MQTT session already has a fresh retained mirror.");
                 return;
             }
-            scheduleMqttResyncNow();
+            // While waiting for the Core, its first valid state already triggers
+            // a full publication. A BOOT is not an MQTT refusal or a retry.
+            if (virtualDevice.isRuntimeSynchronized())
+            {
+                scheduleMqttResyncNow();
+            }
             return;
 
         case Command::SYSTEM_RESET:
@@ -1854,7 +1918,10 @@ public:
         if (mqttAssemblyResetPending.exchange(false) || index == 0U)
         {
             mqttCommandAssembler.reset();
-            assemblingOrigin = {writeSession.load()};
+            // A SET can immediately follow SUBACK in the same receive buffer.
+            // Never authorize a message that began before the last confirmation.
+            const auto generation = writeSession.load();
+            assemblingOrigin = {subscriptionsReady.load() ? generation : 0U};
 #ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
             assemblingOrigin.receivedMs = timeKeeper::getRealTime();
 #endif
@@ -2000,6 +2067,17 @@ void LSHBridge::begin()
     impl.configureHomie();
     Homie.onEvent(onHomieEventStatic);
     Homie.setMqttMessageHandler(onMqttMessageStatic);
+    Homie.getMqttClient().onSubscribe(
+        [](std::uint16_t id, const espMqttClientTypes::SubscribeReturncode *codes, std::size_t count)
+        {
+            if (activeInstance != nullptr && activeInstance->implementation != nullptr)
+            {
+                // Each Bridge SUBSCRIBE carries exactly one filter. Ignore
+                // unrelated packet IDs owned by Homie itself.
+                const bool accepted = count == 1U && codes != nullptr && static_cast<std::uint8_t>(codes[0]) <= 2U;
+                activeInstance->implementation->handleSubscriptionAck(id, accepted);
+            }
+        });
     impl.runtimeState.isControllerConnected = impl.controllerSerialLink.isConnected();
 
     auto runtimeDelegate = ControllerSerialLink::MessageCallback::create<Impl, &Impl::handleControllerSerialMessage>(impl);
@@ -2036,6 +2114,9 @@ void LSHBridge::loop()
 
     recordBridgeLoopPhase(BridgeLoopPhase::LoopStart);
     timeKeeper::update();
+    // Observe an expired link before a late PING can renew its timestamp.
+    recordBridgeLoopPhase(BridgeLoopPhase::ControllerConnectivity);
+    impl.refreshControllerConnectivity();
     recordBridgeLoopPhase(BridgeLoopPhase::HomieLoop);
     Homie.loop();
     // Yield at I/O and queue boundaries, skipping handoffs between idle maintenance phases.
@@ -2045,12 +2126,10 @@ void LSHBridge::loop()
     {
         recordBridgeLoopPhase(BridgeLoopPhase::SerialRx);
         impl.controllerSerialLink.processSerialBuffer();
+        impl.refreshControllerConnectivity();
         yield();
     }
 
-    recordBridgeLoopPhase(BridgeLoopPhase::ControllerConnectivity);
-    impl.refreshControllerConnectivity();
-    impl.updateWriteSession();
     recordBridgeLoopPhase(BridgeLoopPhase::MqttQueue);
     impl.processQueuedMqttCommands();
     yield();

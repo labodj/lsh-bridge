@@ -27,6 +27,9 @@ public:
     std::vector<std::uint8_t> bytes;
     std::deque<std::uint8_t> rxBytes;
     unsigned long baud = 0;
+    std::size_t writeLimit = SIZE_MAX;
+    std::uint32_t writeDelay = 0;
+    std::deque<int> driverResults;
     void begin(unsigned long rate, std::uint32_t = SERIAL_8N1, int = -1, int = -1)
     {
         baud = rate;
@@ -51,13 +54,37 @@ public:
     }
     std::size_t write(std::uint8_t byte) override
     {
-        bytes.push_back(byte);
-        return 1;
+        return write(&byte, 1U);
     }
     std::size_t write(const std::uint8_t *data, std::size_t size) override
     {
-        bytes.insert(bytes.end(), data, data + size);
+        const auto result = transmit(data, size);
+#ifdef ARDUINO_ARCH_ESP32
+        // Match Arduino-ESP32 even when the underlying driver rejects a write.
+        (void)result;
         return size;
+#else
+        return result > 0 ? static_cast<std::size_t>(result) : 0U;
+#endif
+    }
+    int transmit(const std::uint8_t *data, std::size_t size)
+    {
+        fakeTick += writeDelay;
+        if (!driverResults.empty())
+        {
+            const auto sent = driverResults.front();
+            driverResults.pop_front();
+            if (sent <= 0)
+                return sent;
+            if (static_cast<std::size_t>(sent) < size)
+                size = static_cast<std::size_t>(sent);
+        }
+        if (size > writeLimit)
+        {
+            size = writeLimit;
+        }
+        bytes.insert(bytes.end(), data, data + size);
+        return static_cast<int>(size);
     }
 };
 

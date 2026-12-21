@@ -24,6 +24,9 @@
 #include <cstddef>
 #include <cstdint>
 
+// Projects can reject unsupported timer overrides before uploading firmware.
+#define LSH_BRIDGE_HAS_INDEPENDENT_TIMERS 1
+
 class HardwareSerial;
 struct HomieEvent;  //!< Forward declaration of the Homie event payload.
 namespace espMqttClientTypes

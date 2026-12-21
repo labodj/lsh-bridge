@@ -38,9 +38,12 @@ namespace lsh::bridge::runtime
  */
 void clearPendingRuntimeState(ControllerSerialLink &controllerSerialLink, RuntimeHotState &runtimeState)
 {
-    controllerSerialLink.clearPendingActuatorBatch();
+    if (controllerSerialLink.clearPendingActuatorBatch())
+    {
+        countSyncFault(runtimeState.cancelledBatches);
+    }
+    // MQTT disconnect also uses this path. A serial transaction survives a network outage.
     runtimeState.refreshRequested = false;
-    runtimeState.awaitingRefresh = false;
     runtimeState.publishRetryPending = false;
     runtimeState.lshStateDelivered = false;
     runtimeState.mqttMirrorFreshThisSession = false;
@@ -58,8 +61,7 @@ void clearPendingRuntimeState(ControllerSerialLink &controllerSerialLink, Runtim
  */
 void scheduleBootstrapRequestNow(RuntimeHotState &runtimeState)
 {
-    runtimeState.bootstrapRequestDue = true;
-    runtimeState.lastBootstrapRequestMs = 0U;
+    runtimeState.read = {};
 }
 
 /**
@@ -132,7 +134,7 @@ void handleControllerStateMessage(ControllerSerialLink &controllerSerialLink,
         const bool replyNeeded = runtimeState.refreshRequested;
         runtimeState.lastStateReceivedMs = now;
         runtimeState.refreshRequested = false;
-        runtimeState.awaitingRefresh = false;
+        runtimeState.read = {};
 #ifdef CONFIG_ACTUATOR_COMMAND_MIN_INTERVAL_MS
         // A fresh baseline after boot is not evidence that an output just switched.
         if (changed && virtualDevice.isRuntimeSynchronized())
@@ -242,8 +244,7 @@ void requestAuthoritativeStateRefresh(ControllerSerialLink &controllerSerialLink
 /**
  * @brief React to one controller-link connectivity transition.
  * @details Runtime state is dropped on disconnect because it may already be
- *          stale. On reconnect the helper schedules only the minimum safe
- *          follow-up request for the current phase.
+ *          stale. A sign of life alone cannot complete a read or change its deadline.
  *
  * @param isConnectedNow freshly observed controller connectivity bit.
  * @param controllerSerialLink controller link that owns the pending actuator batch.
@@ -261,31 +262,7 @@ void refreshControllerConnectivity(bool isConnectedNow,
     }
 
     runtimeState.isControllerConnected = isConnectedNow;
-    if (!isConnectedNow)
-    {
-        clearPendingRuntimeState(controllerSerialLink, runtimeState);
-        virtualDevice.invalidateRuntimeModel();
-        if (runtimeState.bootstrapPhase != BootstrapPhase::WAITING_FOR_DETAILS &&
-            runtimeState.bootstrapPhase != BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
-        {
-            runtimeState.bootstrapPhase = BootstrapPhase::WAITING_FOR_STATE;
-            scheduleBootstrapRequestNow(runtimeState);
-        }
-        return;
-    }
-
-    if (runtimeState.bootstrapPhase == BootstrapPhase::WAITING_FOR_DETAILS)
-    {
-        scheduleBootstrapRequestNow(runtimeState);
-        return;
-    }
-
-    if (runtimeState.bootstrapPhase == BootstrapPhase::TOPOLOGY_MIGRATION_PENDING_REBOOT)
-    {
-        return;
-    }
-
-    if (!virtualDevice.isRuntimeSynchronized())
+    if (runtimeState.bootstrapPhase == BootstrapPhase::SYNCED && (!isConnectedNow || !virtualDevice.isRuntimeSynchronized()))
     {
         enterWaitingForState(controllerSerialLink, virtualDevice, runtimeState);
     }

@@ -248,7 +248,7 @@ public:
 #endif
     void processPendingActuatorBatch();
 
-    void clearPendingActuatorBatch();
+    auto clearPendingActuatorBatch() -> bool;
 
     void reconcileDesiredActuatorStatesFromAuthoritative();
 

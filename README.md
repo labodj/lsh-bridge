@@ -60,6 +60,10 @@ platformio run
 
 Look for `.pio/build/release/firmware.bin`. The board remains untouched.
 
+First test the button and relay on the local Core. For a launcher project, use
+`explain NAME` with the controller's local key to check the current mapping. Use the
+listed Homie Device ID on the ESP32, even when it differs from that key.
+
 Before pairing this binary with a controller,
 [match its name length, capacities and UART settings](https://github.com/labodj/lsh-bridge/blob/main/docs/compile-time-configuration.md#first-bring-up-baseline).
 The example accepts names up to seven characters, including `panel` and `kitchen`. Edit
@@ -71,11 +75,11 @@ For the Mega 2560, Uno and Nano starters, set `CONFIG_MAX_NAME_LENGTH` to at lea
 
 ### Use another ESP32
 
-In the example's `platformio.ini` set `board` to the PlatformIO ID of your Wi-Fi board.
-Match `CONFIG_ARDCOM_SERIAL_RX_PIN` and `CONFIG_ARDCOM_SERIAL_TX_PIN` to its wiring. The
-values in this example are for `esp32dev`. For a launcher project use
-[the board and pin settings](https://github.com/labodj/labo-smart-home/blob/main/STACK_CONFIG.md#choose-an-esp32)
-in `lsh_stack.toml` instead.
+The standalone example defaults to `esp32-s3-devkitc1-n16r2`. Set `board`, `rx_pin` and
+`tx_pin` in `[hardware]` in the Bridge project's `platformio.local.ini`. See the
+[example for a classic ESP32](https://github.com/labodj/lsh-bridge/blob/main/examples/basic-homie-bridge/README.md).
+New launcher projects use
+[the same local settings](https://github.com/labodj/labo-smart-home/blob/main/STACK_CONFIG.md#choose-an-esp32).
 
 ## Embed the Library
 
@@ -85,7 +89,7 @@ Install from the PlatformIO Registry:
 lib_deps =
     ESP32Async/AsyncTCP@3.6.1
     labodj/homie-v5@4.2.1
-    labodj/lsh-bridge@3.0.0
+    labodj/lsh-bridge@4.0.0
 ```
 
 `AsyncTCP` is also a transitive dependency of the MQTT backend. Listing it in the
@@ -204,8 +208,9 @@ directory, build the starter profile with:
 platformio run -d bridge -e bridge_release
 ```
 
-Bridges with the same profile share a binary. Use `python lsh-stack.pyz commands` to see
-device-specific USB commands. Once it has joined Wi-Fi and MQTT, the
+Bridges with the same profile share a binary. Use `python3 lsh-stack.pyz commands`
+(Windows `py -3 lsh-stack.pyz commands`) to see device-specific USB commands. Once it
+has joined Wi-Fi and MQTT, the
 [bridge upload guide](https://github.com/labodj/labo-smart-home/blob/main/STACK_CONFIG.md#bridge-uploads)
 covers subsequent OTA updates.
 
@@ -235,7 +240,7 @@ Recommended PlatformIO platform:
 ```ini
 platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip
 framework = arduino
-board = esp32dev
+board = esp32-s3-devkitc1-n16r2
 ```
 
 The example pins its build platform. CI also checks the moving `stable` alias with the

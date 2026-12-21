@@ -22,7 +22,12 @@
 
 #include <lsh_bridge.hpp>
 
-// The library selects a hardware UART. Set the two pins in platformio.ini.
+#if !defined(LSH_BRIDGE_HAS_INDEPENDENT_TIMERS) && \
+    (defined(CONFIG_STATE_REFRESH_TIMEOUT_MS) || defined(CONFIG_SERIAL_REQUEST_TX_RETRY_MS) || defined(CONFIG_MQTT_RETRY_INTERVAL_MS))
+#error "This build requires a Bridge with independent timers. Check the lsh-bridge version."
+#endif
+
+// Keep the board and both UART pins together in [hardware] in platformio.local.ini.
 lsh::bridge::LSHBridge bridge;
 
 void setup()
