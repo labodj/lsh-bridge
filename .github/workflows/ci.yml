@@ -386,7 +386,7 @@ jobs:
           digest-mismatch: error
 
       - name: Attest the tested files and publish the complete draft
-        uses: labodj/labo-smart-home/.github/actions/release@9dfe621cb56b075b5017145dd054048b6549fc8e
+        uses: labodj/labo-smart-home/.github/actions/release@ac4f7c0f8edd1c4148cc8e3c8190997385727c34
         with:
           files: lsh-bridge.tar.gz lsh-bridge-esp32.zip
           require-signatures: ${{ vars.LSH_REQUIRE_SIGNATURES }}

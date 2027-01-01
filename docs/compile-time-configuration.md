@@ -131,7 +131,7 @@ Topic buffer sizes are derived from these strings plus `CONFIG_MAX_NAME_LENGTH`.
 `HOMIE_CONVENTION_VERSION=5` must be passed by the embedding PlatformIO environment. The
 Homie dependency compiles its own translation units, so it must see the same convention
 selector as `lsh-bridge`. The Bridge validates this at compile time and pins
-`labodj/homie-v5` to `4.2.1` in
+`labodj/homie-v5` to `4.2.2` in
 [`library.json`](https://github.com/labodj/lsh-bridge/blob/main/library.json).
 
 The embedding firmware should list `ESP32Async/AsyncTCP@3.6.1` directly in `lib_deps`.
