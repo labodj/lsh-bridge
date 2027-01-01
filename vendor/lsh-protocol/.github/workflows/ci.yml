@@ -74,6 +74,25 @@ jobs:
       - name: Lint Markdown
         run: npx --yes markdownlint-cli2@0.25.0
 
+      - name: Archive the exact protocol revision and verify the exported JSON
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          out="$RUNNER_TEMP/protocol"
+          mkdir -p "$out"
+          git archive --format=tar.gz --prefix=lsh-protocol/ "$GITHUB_SHA" > "$out/lsh-protocol.tar.gz"
+          for file in lsh_protocol_manifest.json lsh_protocol.schema.json; do
+            cp "shared/$file" "$out/"
+            tar -xOzf "$out/lsh-protocol.tar.gz" "lsh-protocol/shared/$file" | cmp - "$out/$file"
+          done
+
+      - name: Save tested release files
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: protocol
+          path: ${{ runner.temp }}/protocol/*
+          if-no-files-found: error
+
   # The public protocol is usable independently. Compare concrete consumers
   # on request, without making their default branches prerequisites for a release.
   cross-repo-protocol-drift:
@@ -122,22 +141,36 @@ jobs:
           python lsh-protocol/tools/check_consumer_drift.py
 
   release:
+    name: Publish verified release
     needs: validate-protocol
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
-
-    env:
-      RELEASE_NOTES: .github/releases/${{ github.ref_name }}.md
+      id-token: write
+      attestations: write
     steps:
-      - name: Checkout repository
+      - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
-          name: lsh-protocol ${{ github.ref_name }}
-          body_path: ${{ hashFiles(env.RELEASE_NOTES) && env.RELEASE_NOTES || '' }}
-          generate_release_notes: true
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Download protocol
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: protocol
+          path: ${{ runner.temp }}/release-assets
+          digest-mismatch: error
+
+      - name: Attest the tested files and publish the complete draft
+        uses: labodj/labo-smart-home/.github/actions/release@9dfe621cb56b075b5017145dd054048b6549fc8e
+        with:
+          files: lsh-protocol.tar.gz lsh_protocol_manifest.json lsh_protocol.schema.json
+          require-signatures: ${{ vars.LSH_REQUIRE_SIGNATURES }}
