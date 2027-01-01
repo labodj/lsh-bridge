@@ -297,6 +297,13 @@ with `npm run test:tools`; when Mosquitto is available they also start and stop 
 dedicated loopback-only broker on a temporary port. No test connects to an installation
 broker.
 
+## Verify a download
+
+For an immutable [release](https://github.com/labodj/lsh-bridge/releases), follow
+**Verify the download** in its notes before using the file. The commands check the
+starter ZIP or the attached library archive against the tag, public commit and release
+workflow. CI compares the library contents with a fresh PlatformIO installation.
+
 ## Maintainer Notes
 
 The example's `profiles.ini` contains the optional build profiles.

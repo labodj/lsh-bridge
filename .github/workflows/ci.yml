@@ -346,55 +346,21 @@ jobs:
           path: ${{ runner.temp }}/lsh-bridge.tar.gz
           if-no-files-found: error
 
-  publish-platformio-registry:
+  release:
+    name: Publish verified release
     needs: [quality, native, build-public-example, package-registry-smoke]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Download tested release package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: platformio-package
-          path: ${{ runner.temp }}
-          digest-mismatch: error
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-
-      - name: Install PlatformIO
-        run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
-
-      - name: Publish library to PlatformIO Registry
-        env:
-          PLATFORMIO_AUTH_TOKEN: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
-        run: |
-          set -eu
-          if [ -z "${PLATFORMIO_AUTH_TOKEN:-}" ]; then
-            echo "PLATFORMIO_AUTH_TOKEN GitHub secret is not configured."
-            exit 1
-          fi
-
-          platformio pkg publish "$RUNNER_TEMP/lsh-bridge.tar.gz" --owner labodj --type library --no-interactive
-
-  release:
-    needs: publish-platformio-registry
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
-
-    env:
-      RELEASE_NOTES: .github/releases/${{ github.ref_name }}.md
+      id-token: write
+      attestations: write
     steps:
-      - name: Read upgrade notes for this tag
+      - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          sparse-checkout: .github/releases
           persist-credentials: false
 
       - name: Set up Python
@@ -405,31 +371,24 @@ jobs:
       - name: Install PlatformIO
         run: python3 -m pip install "platformio==$PLATFORMIO_VERSION"
 
-      - name: Verify that the starter dependency can be installed
-        run: |
-          # Use a fresh cache on each attempt while the registry indexes the package.
-          for attempt in {1..10}; do
-            if PLATFORMIO_CORE_DIR="$RUNNER_TEMP/pio-$attempt" platformio pkg install \
-              --global --skip-dependencies --library "labodj/lsh-bridge@${GITHUB_REF_NAME#v}"; then
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "Retry the failed release job when the package is available."
-          exit 1
+      - name: Download platformio-package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: platformio-package
+          path: ${{ runner.temp }}/release-assets
+          digest-mismatch: error
 
-      - name: Download the standalone projects tested in this run
+      - name: Download standalone-projects
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: standalone-projects
-          path: starters
+          path: ${{ runner.temp }}/release-assets
           digest-mismatch: error
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
+      - name: Attest the tested files and publish the complete draft
+        uses: labodj/labo-smart-home/.github/actions/release@9dfe621cb56b075b5017145dd054048b6549fc8e
         with:
-          name: lsh-bridge ${{ github.ref_name }}
-          body_path: ${{ hashFiles(env.RELEASE_NOTES) && env.RELEASE_NOTES || '' }}
-          generate_release_notes: true
-          files: starters/*.zip
-          fail_on_unmatched_files: true
+          files: lsh-bridge.tar.gz lsh-bridge-esp32.zip
+          require-signatures: ${{ vars.LSH_REQUIRE_SIGNATURES }}
+          registry: platformio
+          platformio-token: ${{ secrets.PLATFORMIO_AUTH_TOKEN }}
