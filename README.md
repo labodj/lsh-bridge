@@ -203,7 +203,7 @@ the [test dependencies](#generator-usage) installed. Use the protocol's own
 tag. A tag with the same name in a consumer can refer to a different commit.
 
 ```bash
-tag=v3.0.1
+tag=v3.0.2
 protocol=$(git rev-parse --show-toplevel)
 revision=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 tree=$(git rev-parse "$revision^{tree}")
@@ -346,6 +346,14 @@ When the wire contract changes:
 6. Record the spec, generated docs, schema and manifest together in the
    protocol repository. Follow [consumer integration](#consumer-integration)
    for that revision and review each consumer's generated changes separately.
+
+## Verify a download
+
+For an immutable [release](https://github.com/labodj/lsh-protocol/releases),
+follow **Verify the download** in its notes before using the file.
+Choose the attached `lsh-protocol.tar.gz`, manifest or JSON schema. The
+commands verify the file against the tag, source commit and release
+workflow. The automatic source archives are separate.
 
 ## Versioning
 
